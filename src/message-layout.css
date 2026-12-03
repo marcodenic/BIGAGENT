@@ -50,6 +50,23 @@
   transform: translate(-50%, -50%);
   opacity: .95;
 }
+/* Extend the row's clip edge to the window while keeping its content inset. */
+.app:not(.agent-tile-board) .workstream-board:has(.message-first) {
+  margin-left: calc(-1 * var(--app-gutter));
+}
+.app:not(.agent-tile-board) .workstream.message-first {
+  padding-left: var(--app-gutter);
+}
+.app:not(.agent-tile-board) .message-first .agent-stage:has(> .official-grok-face) {
+  margin-left: calc(-1 * var(--app-gutter));
+  container-type: size;
+}
+.app:not(.agent-tile-board) .message-first .agent-stage > .official-grok-face {
+  left: 0;
+  width: min(116%, 100cqh);
+  /* Offset the transparent space in the renderer's view box. */
+  transform: translate(-8%, -50%);
+}
 .sidebar-status { position: relative; z-index: 2; flex: none; text-align: center; color: var(--status-color); padding-top: 4px; }
 .sidebar-status strong { display: block; font: 500 clamp(11px, min(1.1cqw, 4.8cqh), 20px)/1.2 "Geist Mono Variable", monospace; overflow-wrap: anywhere; letter-spacing: .04em; }
 .sidebar-status span { display: block; margin-top: 3px; color: #94998b; font: 400 clamp(10px, min(.85cqw, 3.8cqh), 15px)/1.2 "Geist Mono Variable", monospace; }
@@ -90,7 +107,7 @@
 }
 .message-panel > ol { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; list-style: none; padding: 0; margin: 0; }
 .agent-message { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: clamp(8px, 2cqh, 20px); }
-.message-focus { min-height: 0; overflow: hidden; font: 400 clamp(24px, min(5cqw, 14cqh), 100px)/1.17 "Geist Variable", system-ui, sans-serif; letter-spacing: -.035em; }
+.message-focus { display: grid; align-content: safe center; min-height: 0; overflow: hidden; font: 400 clamp(24px, min(5cqw, 14cqh), 100px)/1.17 "Geist Variable", system-ui, sans-serif; letter-spacing: -.035em; }
 .message-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--message-lines, 6); overflow: hidden; overflow-wrap: anywhere; }
 .message-focus.awaiting-update { font-size: clamp(16px, min(2cqw, 7cqh), 28px); color: #929789; }
 .app .message-first .rolling-activity { --activity-row-height: clamp(20px, 7cqh, 34px); border-top: 1px solid #292e24; padding-top: 5px; overflow: hidden; }

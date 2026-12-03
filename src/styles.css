@@ -15,13 +15,14 @@ button, select { color: inherit; background: none; border: 0; font: inherit; let
   --attention: #ffb51d;
   --complete: #70aa8c;
   --error: #ff6257;
+  --app-gutter: clamp(12px, min(2.8vw, 3.4vh), 48px);
   min-height: 100vh;
   height: 100vh;
   overflow: hidden;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   /* The display needs a wide side gutter, not a wide top and bottom moat. */
-  padding: clamp(10px, .8vw, 16px) clamp(12px, min(2.8vw, 3.4vh), 48px);
+  padding: clamp(10px, .8vw, 16px) var(--app-gutter);
   background: #070806;
   position: relative;
 }
@@ -829,7 +830,7 @@ button, select { color: inherit; background: none; border: 0; font: inherit; let
 @keyframes matrix-attention { 50% { opacity: 1; filter: brightness(1.18); } }
 
 @media (max-width: 620px) {
-  .app { padding: clamp(10px, 3.5vw, 20px); }
+  .app { --app-gutter: clamp(10px, 3.5vw, 20px); padding: var(--app-gutter); }
   .provider-readiness { width: 100%; grid-template-columns: 1fr; }
   .provider-ready-state h1 { font-size: clamp(50px, 15vw, 92px); }
   .provider-status-chip { margin-left: auto; }

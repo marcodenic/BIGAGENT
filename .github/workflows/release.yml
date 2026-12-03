@@ -15,18 +15,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            platform: linux
-            arch: x64
           - os: windows-2022
-            platform: windows
+            platform: win
             arch: x64
-          - os: macos-15-intel
-            platform: macos
-            arch: x64
+            target: nsis
+            extension: exe
           - os: macos-15
-            platform: macos
+            platform: mac
             arch: arm64
+            target: dmg
+            extension: dmg
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -39,25 +37,14 @@ jobs:
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
-      - run: pnpm package --${{ matrix.arch }} --publish never
-      - name: Smoke test packaged app (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo chown root:root release/linux-unpacked/chrome-sandbox
-          sudo chmod 4755 release/linux-unpacked/chrome-sandbox
-          xvfb-run -a pnpm smoke
-      - name: Smoke test packaged app (Windows and macOS)
-        if: runner.os != 'Linux'
+      - run: pnpm package --${{ matrix.platform }} ${{ matrix.target }} --${{ matrix.arch }} --publish never
+      - name: Smoke test packaged app
         run: pnpm smoke
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.platform }}-${{ matrix.arch }}
           if-no-files-found: error
-          path: |
-            release/*.AppImage
-            release/*.dmg
-            release/*.zip
-            release/*.exe
+          path: release/BIG-AGENT-*-${{ matrix.platform }}-${{ matrix.arch }}.${{ matrix.extension }}
 
   release:
     needs: package

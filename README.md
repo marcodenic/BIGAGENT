@@ -8,11 +8,12 @@ An ambient, room-scale departures board for autonomous coding agents. BIG AGENT 
 
 ## Try it
 
-Download the installer for your platform from [GitHub Releases](https://github.com/marcodenic/BIGAGENT/releases) when available:
+The current preview offers two installers on [GitHub Releases](https://github.com/marcodenic/BIGAGENT/releases).
 
-- **Linux:** download the `.AppImage`, make it executable, and open it.
-- **Windows:** run the `win-x64.exe` installer.
-- **Mac:** open the `mac-arm64.dmg` (Apple Silicon) or `mac-x64.dmg` (Intel) and move BIG AGENT to Applications.
+- **Windows x64** users can run the `win-x64.exe` installer.
+- **Apple Silicon Mac** users can open `mac-arm64.dmg` and move BIG AGENT to Applications.
+
+Linux and Intel Mac users can build the app locally. See [platform development and packaging](docs/cross-platform.md#development-and-packaging).
 
 Alpha builds are unsigned; macOS and Windows may show security warnings. Verify downloads against `SHA256SUMS`. For a blocked Mac install, see [Opening the unsigned Mac preview](#opening-the-unsigned-mac-preview).
 
@@ -24,7 +25,7 @@ The first-run **FIND MY AGENTS** screen detects supported providers. Nothing is 
 
 Mac previews are not yet signed with an Apple Developer ID or notarised by Apple. macOS may report that **“BIG AGENT is damaged and can’t be opened”**. This can be caused by the unsigned build; the message alone does not confirm that the download is intact.
 
-Only use this workaround for a copy you trust from this repository's [GitHub Releases](https://github.com/marcodenic/BIGAGENT/releases). Check the downloaded DMG against the release's `SHA256SUMS` before proceeding. On a modern Mac with an M-series chip, choose `mac-arm64.dmg`; Intel Macs need `mac-x64.dmg`.
+Only use this workaround for a copy you trust from this repository's [GitHub Releases](https://github.com/marcodenic/BIGAGENT/releases). Check the downloaded DMG against the release's `SHA256SUMS` before proceeding.
 
 1. Click **Cancel** on the warning and drag **BIG AGENT** from the DMG into **Applications**.
 2. Open **Terminal** and remove the download quarantine from this app:
@@ -88,7 +89,7 @@ pnpm test
 pnpm package
 ```
 
-`pnpm package` creates native installers for the host platform. CI tests Linux, Windows, and both Mac architectures. Tag builds prepare a draft release with all installers and checksums after every job passes. See [platform development and release checks](docs/cross-platform.md).
+`pnpm package` creates native installers for the host platform. CI tests Linux, Windows, and both Mac architectures. Tag builds prepare a draft release with the Apple Silicon DMG, Windows x64 EXE and checksums after both installer jobs pass. See [platform development and release checks](docs/cross-platform.md).
 
 Generic JSON events, JSONL streams, OpenTelemetry and ACP are also supported. Start with the [adapter guide](docs/adapters.md), [lifecycle contract](docs/lifecycle.md) or [protocol](docs/protocol.md).
 

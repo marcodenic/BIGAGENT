@@ -1,13 +1,11 @@
-# BIG AGENT 0.1.21 preview
+# BIG AGENT 0.1.22 preview
 
-- Fix Claude messages disappearing after tool results when message hooks carry a separate turn ID. Claude hooks now consistently use the shared prompt ID, preserving the current message and timer until a genuine new request.
-- Assemble streamed message batches in order, handle duplicate delivery, and retain text when the final batch is empty. This also supports complete messages sent by non-interactive Claude runs.
-- Add regression coverage for the documented hook payloads, long tool sequences, and new-request resets.
+- Extend the workstream animation to the left edge of the window so it fills the available space.
+- Center the large agent update vertically in its panel.
 
-## Mac download
+## Downloads
 
-Choose **mac-arm64.dmg** for Apple Silicon (M1 or newer), or **mac-x64.dmg** for Intel. Quit BIG AGENT, open the DMG, and replace the app in Applications.
+- **Apple Silicon Mac** users can open `mac-arm64.dmg` and move BIG AGENT to Applications.
+- **Windows x64** users can run the `win-x64.exe` installer.
 
-This preview remains unsigned and not notarised. If macOS blocks it, follow the [unsigned Mac preview instructions](https://github.com/marcodenic/BIGAGENT#opening-the-unsigned-mac-preview).
-
-Native tests and packaged-app startup checks, including monitor-worker startup, must pass on all four platforms before publication. SHA256SUMS contains checksums for every installer.
+Verify either installer against `SHA256SUMS`. These preview builds are unsigned. If macOS blocks the app, follow the [unsigned Mac preview instructions](https://github.com/marcodenic/BIGAGENT#opening-the-unsigned-mac-preview).

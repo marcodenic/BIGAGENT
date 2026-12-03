@@ -6,10 +6,10 @@ BIG AGENT uses the same Electron/React interface on all platforms. CI is configu
 
 | Platform | Release files | Install |
 | --- | --- | --- |
-| Linux x64 | `BIG-AGENT-<version>-linux-x86_64.AppImage` | Make executable and open |
-| Windows x64 | `BIG-AGENT-<version>-win-x64.exe` | Run the installer; installs for the current user by default |
-| macOS Intel | `BIG-AGENT-<version>-mac-x64.dmg` and `.zip` | Move BIG AGENT to Applications |
-| macOS Apple Silicon | `BIG-AGENT-<version>-mac-arm64.dmg` and `.zip` | Move BIG AGENT to Applications |
+| Windows x64 | `BIG-AGENT-<version>-win-x64.exe` | Run the installer. It installs for the current user by default. |
+| macOS Apple Silicon | `BIG-AGENT-<version>-mac-arm64.dmg` | Move BIG AGENT to Applications |
+
+For Linux x64 and Intel Mac installers, build on the target platform using the commands below.
 
 Installer filenames include the architecture to prevent collisions. Releases include one SHA256SUMS file covering every installer. Building support does not establish native compatibility: Windows and Mac builds remain preview targets until their native CI and manual checks pass.
 
@@ -32,9 +32,9 @@ Run `node scripts/checksums.mjs release` to hash the installers in a clean relea
 
 ## CI and releases
 
-CI runs tests, packages the application, and smoke-tests it on four native runners. The Desktop release workflow performs those checks, produces installers, and uploads downloadable workflow artifacts. It can be run manually without publishing a GitHub release.
+CI runs tests, packages the application, and smoke-tests it on four native runners. The Desktop release workflow runs the same checks on Windows x64 and Apple Silicon, then uploads the EXE and DMG. It can be run manually without publishing a GitHub release.
 
-A `v*` tag creates a **draft** GitHub release only after every platform job succeeds. Review the artifacts and platform checks before publishing the draft. For an unsigned preview, pushing a `codex/release-v<package-version>` branch explicitly publishes a prerelease after all four platform jobs pass; the workflow creates the matching tag and attaches installers and checksums. The release ref must match the version in package.json.
+A `v*` tag creates a **draft** GitHub release after both installer jobs succeed. Review the artifacts and platform checks before publishing the draft. Pushing a `codex/release-v<package-version>` branch publishes a prerelease after both jobs pass. The workflow creates the matching tag and attaches installers and checksums. The release ref must match the version in package.json.
 
 The default alpha workflow does not configure signing credentials. macOS and Windows may show security warnings for downloaded unsigned builds. A public distribution should add Apple Developer ID signing and notarization, and Windows signing, before promoting these platforms from preview. Credentials must be supplied through protected CI secrets; they are not included in this repository. Follow [electron-builder's signing documentation](https://www.electron.build/code-signing.html).
 
