@@ -133,9 +133,14 @@ function agentSessionId(entry: Json) {
   return text(entry.sessionId, entry.session_id) ?? (text(entry.id) ? `claude:${text(entry.id)}` : undefined);
 }
 
+function registryState(state?: string) {
+  const normalized = state?.toLowerCase();
+  return normalized === "busy" ? "working" : normalized;
+}
+
 export function claudeRegistryEvent(entry: Json, previousState?: string): AgentEvent | undefined {
   const sessionId = agentSessionId(entry);
-  const rawState = text(entry.state, entry.status)?.toLowerCase();
+  const rawState = registryState(text(entry.state, entry.status));
   if (!sessionId || !rawState) return undefined;
   const cwd = text(entry.cwd) ?? "";
   const parentSessionId = text(entry.parentSessionId, entry.parent_session_id);
@@ -174,9 +179,9 @@ export function claudeRegistryEvent(entry: Json, previousState?: string): AgentE
     detail = "Claude session stopped";
   } else if (rawState === "working") {
     status = "thinking";
-    kind = !previousState ? "session.start" : ["working", "blocked"].includes(previousState.toLowerCase()) ? "activity" : "turn.start";
+    kind = !previousState ? "session.start" : ["working", "blocked"].includes(registryState(previousState)!) ? "activity" : "turn.start";
     label = "THINKING";
-    detail = text(entry.summary, entry.status) || "Claude is working";
+    detail = text(entry.summary) || "Claude is working";
   } else {
     // Registry presence alone is not evidence of active work.
     return undefined;
@@ -270,7 +275,7 @@ export class ClaudeProvider {
       configured: this.configured,
       connected: observable,
       listening: this.listening,
-      activeSessions: [...this.previous.values()].filter((entry) => ["working", "blocked"].includes(text(entry.state, entry.status)?.toLowerCase() ?? "")).length,
+      activeSessions: [...this.previous.values()].filter((entry) => ["working", "blocked"].includes(registryState(text(entry.state, entry.status)) ?? "")).length,
       detail,
       lastEventAt: this.lastEventAt,
       actions,

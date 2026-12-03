@@ -1,7 +1,8 @@
-# BIG AGENT 0.1.22 preview
+# BIG AGENT 0.1.23 preview
 
-- Extend the workstream animation to the left edge of the window so it fills the available space.
-- Center the large agent update vertically in its panel.
+- Recognize Claude sessions that report `busy` and keep the timer tied to the current request.
+- Show Claude's live activity before the first reply arrives, then keep the latest reply visible through tool activity and completion.
+- Preserve the reported Claude model when session updates carry a generic model name.
 
 ## Downloads
 

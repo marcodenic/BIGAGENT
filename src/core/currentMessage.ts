@@ -36,7 +36,7 @@ export function usefulMessage(value: string) {
 /** Retain public updates, never command bodies or generic transport status. */
 export function narrativeMessage(event: AgentEvent) {
   if (event.meta?.activityClass === "narrative" || event.kind === "reasoning.summary"
-    || (event.kind === "activity" && event.meta?.activityClass !== "telemetry" && !event.tool && !event.command)) {
+    || (event.kind === "activity" && event.meta?.product !== "claude" && event.meta?.activityClass !== "telemetry" && !event.tool && !event.command)) {
     return usefulMessage(event.detail ?? "");
   }
   return "";
@@ -44,9 +44,17 @@ export function narrativeMessage(event: AgentEvent) {
 
 export function currentMessage(agent: AgentSession, privacy: boolean) {
   if (privacy) return "Agent activity in progress";
-  // Requests, failures and terminal outcomes must not be hidden by an older update.
-  if (agent.state.attention || agent.state.status === "complete" || agent.state.status === "stopped") {
-    return displayText(agent.state.detail, agent.state.label);
+  const state = agent.state;
+  const latest = state.recent[0];
+  const claude = latest?.meta?.product === "claude";
+  if (state.attention || state.status === "stopped" || (state.status === "complete" && !claude)) {
+    return displayText(state.detail, state.label);
   }
-  return agent.latestNarrative || usefulMessage(agent.lastMessage) || "";
+  const message = agent.latestNarrative || usefulMessage(agent.lastMessage);
+  if (message || !claude) return message;
+  if (latest.command) {
+    const tool = latest.tool || "command";
+    return latest.kind === "command.end" ? `${tool} finished` : `Running ${tool}`;
+  }
+  return displayText(state.detail, state.label);
 }

@@ -41,7 +41,47 @@ describe("end-to-end lifecycle projection", () => {
     expect(currentMessage(sessions.claude, false)).toBe("The audit is complete.");
     send({ hook_event_name: "UserPromptSubmit", prompt_id: "next-prompt" });
     expect(sessions.claude.messageStream).toBeUndefined();
-    expect(currentMessage(sessions.claude, false)).toBe("");
+    expect(currentMessage(sessions.claude, false)).toBe("New request received");
+  });
+
+  it("shows live Claude activity before the first reply and preserves the reply through completion", () => {
+    const hub = new TelemetryHub();
+    let sessions: Record<string, AgentSession> = {};
+    let now = 1000;
+    hub.onEvent(event => { sessions = apply(sessions, event, ++now); });
+    const hook = (name: string, fields: Record<string, unknown> = {}) => hub.ingest({
+      source: "claude-hooks", product: "claude", transport: "http", format: "hook", receivedAt: now,
+      payload: { session_id: "claude", prompt_id: "prompt", hook_event_name: name, ...fields },
+    });
+    const headline = () => currentMessage(sessions.claude, false);
+    hook("UserPromptSubmit", { model: "claude-opus-5-5" });
+    expect(headline()).toBe("New request received");
+    const startedAt = sessions.claude.state.startedAt;
+    const busy = claudeRegistryEvent({ sessionId: "claude", status: "busy" })!;
+    sessions = apply(sessions, busy, ++now);
+    expect(sessions.claude.state.phase).toBe("planning");
+    expect(sessions.claude.runId).toBe("prompt");
+    expect(sessions.claude.state.startedAt).toBe(startedAt);
+    expect(headline()).toBe("Claude is working");
+    const tool = { tool_name: "Bash", tool_use_id: "tool", tool_input: { command: "private command" } };
+    hook("PreToolUse", tool);
+    expect(headline()).toBe("Running Bash");
+    hook("PostToolUse", tool);
+    expect(headline()).toBe("Bash finished");
+    hook("MessageDisplay", { message_id: "reply", index: 0, delta: "Checking the build." });
+    hook("PreToolUse", { tool_name: "Read", tool_use_id: "read" });
+    expect(headline()).toBe("Checking the build.");
+    expect(sessions.claude.state.tool).toBe("Read");
+    hook("PostToolBatch");
+    expect(headline()).toBe("Checking the build.");
+    hook("Stop", { last_assistant_message: "The build passed." });
+    expect(headline()).toBe("The build passed.");
+    hook("SessionEnd");
+    sessions = apply(sessions, claudeRegistryEvent({ sessionId: "claude", state: "done" }, "busy")!, ++now);
+    expect(sessions.claude.state.status).toBe("complete");
+    expect(sessions.claude.model).toBe("claude-opus-5-5");
+    expect(headline()).toBe("The build passed.");
+    expect(currentMessage(sessions.claude, true)).toBe("Agent activity in progress");
   });
 
   it("keeps Claude messages and the timer when message hooks include a distinct turn ID", () => {
@@ -58,7 +98,7 @@ describe("end-to-end lifecycle projection", () => {
     expect(sessions.claude.state.startedAt).toBe(1000);
     expect(sessions.claude.runId).toBe("prompt-1");
     sessions = applySessionEvent(sessions, hook("UserPromptSubmit", { prompt_id: "prompt-2" }, 4000), 4000, "claude-hooks");
-    expect(currentMessage(sessions.claude, false)).toBe("");
+    expect(currentMessage(sessions.claude, false)).toBe("New request received");
     expect(sessions.claude.state.startedAt).toBe(4000);
   });
 
@@ -82,7 +122,7 @@ describe("end-to-end lifecycle projection", () => {
     expect(sessions["claude-1"].runId).toBe(runId);
     expect(sessions["claude-1"].state.startedAt).toBe(startedAt);
     sessions = applySessionEvent(sessions, hook({ hook_event_name: "UserPromptSubmit" }), now, "claude-hooks");
-    expect(currentMessage(sessions["claude-1"], false)).toBe("");
+    expect(currentMessage(sessions["claude-1"], false)).toBe("New request received");
   });
 
   it("still starts and resumes sessions observed only through the registry", () => {
@@ -93,7 +133,7 @@ describe("end-to-end lifecycle projection", () => {
     sessions = applySessionEvent(sessions, claudeRegistryEvent({ sessionId: "registry", state: "working" }, "done")!, Date.now(), "claude-agents");
     expect(sessions.registry.runId).not.toBe(firstRun);
     expect(sessions.registry.state.status).toBe("thinking");
-    expect(currentMessage(sessions.registry, false)).toBe("");
+    expect(currentMessage(sessions.registry, false)).toBe("Claude is working");
   });
 
   it.each(["state", "status"])("keeps an initially idle registry session off the board (%s)", (field) => {

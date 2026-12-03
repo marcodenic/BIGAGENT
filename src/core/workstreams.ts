@@ -93,7 +93,11 @@ export function applySessionEvent(
   // it. Its synthetic start is an observation, not another user request.
   // Apply source precedence before that start can invent a new run ID.
   if (previous && event.meta?.registryState === "working" && activeStatuses.has(previous.state.status)
-    && sourcePriority(previous.source) > sourcePriority(source)) return sessions;
+    && sourcePriority(previous.source) > sourcePriority(source)) {
+    if (previous.state.phase !== "starting") return sessions;
+    const state = reduceEvent(previous.state, { ...event, kind: "activity" }, now);
+    return { ...sessions, [sessionId]: { ...previous, state, updatedAt: now } };
+  }
   const parentSessionId = metaText(event, "parentSessionId") ?? previous?.parentSessionId ?? "";
   const workstreamId = metaText(event, "workstreamId") ?? metaText(event, "threadId") ?? metaText(event, "project") ?? previous?.workstreamId ?? sessionId;
   const workstreamName = metaText(event, "workstreamName") ?? metaText(event, "project") ?? metaText(event, "sessionName") ?? previous?.workstreamName ?? "AMBIENT TASK";
@@ -103,7 +107,9 @@ export function applySessionEvent(
   const agentPath = metaText(event, "agentPath") ?? previous?.agentPath;
   const agentTaskTitle = metaText(event, "agentTaskTitle") ?? previous?.agentTaskTitle;
   const modelProvider = metaText(event, "modelProvider") ?? previous?.modelProvider ?? "unknown";
-  const model = metaText(event, "model") ?? previous?.model ?? "unknown model";
+  const reportedModel = metaText(event, "model");
+  const model = event.meta?.source === "claude-agents" && reportedModel === "claude"
+    ? previous?.model ?? "claude" : reportedModel ?? previous?.model ?? "unknown model";
   const effort = metaText(event, "reasoningEffort") ?? metaText(event, "effort") ?? previous?.effort ?? "";
   const explicitRunId = metaText(event, "turnId") ?? metaText(event, "runId");
   const beginsRun = event.kind === "session.start" || event.kind === "turn.start";
