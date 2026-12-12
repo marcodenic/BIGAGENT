@@ -74,13 +74,14 @@ function nestedToolName(source: string, fallback: string) {
 
 export function normalizeCodexToolCall(value: unknown) {
   const call = object(value);
-  const source = text(call.input);
+  const isFunction = call.type === "function_call";
+  const source = text(isFunction ? call.arguments : call.input);
   // A completed custom-tool-call is already terminal even when Codex has not
   // yet emitted its separate output record. Treating it as in progress makes
   // a finished command permanently look live in the fallback feed.
   const status = text(call.status, "inProgress");
   const cwd = filePath(decodedString(source, "workdir"));
-  const tool = nestedToolName(source, text(call.name, "tool"));
+  const tool = isFunction ? text(call.name, "tool") : nestedToolName(source, text(call.name, "tool"));
   if (tool === "exec_command") {
     return { itemType: "commandExecution", item: { command: decodedString(source, "cmd") || "Running command", status, cwd } };
   }

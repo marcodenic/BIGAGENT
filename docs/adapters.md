@@ -8,7 +8,7 @@ Prefer these integration lanes, in order:
 4. Product event streams such as OpenCode SSE.
 5. Read-only databases/logs and generic JSONL only as explicit fallbacks.
 
-The telemetry hub keeps the original source, product, transport and provider event name in `meta`, then translates observable activity into `AgentEvent`. It does not retain user prompt bodies or read transcript files. Narrative text is accepted only from fields the provider explicitly emits for observation, such as a reasoning summary, agent thought, final response, or planner response.
+The telemetry hub keeps the original source, product, transport and provider event name in `meta`, then translates observable activity into `AgentEvent`. It does not retain user prompt bodies. The Claude adapter can read up to the last 256 KiB of a local session transcript to recover model and effort metadata. Narrative text is accepted only from fields the provider explicitly emits for observation, such as a reasoning summary, agent thought, final response, or planner response.
 
 ## Built-in providers
 
@@ -16,7 +16,7 @@ The telemetry hub keeps the original source, product, transport and provider eve
 
 BIG AGENT connects as a read-only client to the official local Codex App Server daemon over its Unix WebSocket. It initializes the protocol, polls `thread/loaded/list`, subscribes with `thread/resume`, and consumes thread, turn, item, reasoning-summary, message, approval, and input notifications. It observes server requests but never answers them.
 
-Codex Desktop must use the same daemon for passive monitoring. On Linux the explicit **SET UP CODEX** action writes a per-user desktop entry with `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`; ordinary startup only inspects it. **REMOVE INTEGRATION** reverses BIG AGENT's desktop-entry changes. The ready screen identifies an already-running private instance and offers a one-time restart. The rollout/database reader is disabled unless `BIG_AGENT_CODEX_FALLBACK=1` is explicitly set. Historical BIG AGENT Codex command hooks are removed only after an App Server connection succeeds, while unrelated hooks are preserved.
+Codex Desktop must use the same daemon for passive monitoring. On Linux the explicit **SET UP CODEX** action writes a per-user desktop entry with `CODEX_APP_SERVER_USE_LOCAL_DAEMON=1`; ordinary startup only inspects it. **REMOVE INTEGRATION** reverses BIG AGENT's desktop-entry changes. The ready screen identifies an already-running private instance and offers a one-time restart. The local session reader runs by default. Set `BIG_AGENT_CODEX_FALLBACK=0` to disable it. Historical BIG AGENT Codex command hooks are removed only after an App Server connection succeeds, while unrelated hooks are preserved.
 
 ### Claude Code
 

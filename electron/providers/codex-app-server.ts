@@ -536,8 +536,14 @@ export class CodexAppServerProvider {
       this.threads.set(threadId, enrichedThread);
       this.subscribed.add(threadId);
       this.observe({ method: "thread/started", emittedAtMs: Date.now(), params: { thread: enrichedThread } });
-      this.observe({ method: "thread/status/changed", emittedAtMs: Date.now(), params: { threadId, status: enrichedThread.status } });
+      // Replaying historical items clears active flags. Apply a pending
+      // question or approval last, without masking normal live activity.
+      const flags = object(enrichedThread.status).activeFlags;
+      const waiting = Array.isArray(flags) && flags.some(flag => flag === "waitingOnApproval" || flag === "waitingOnUserInput");
+      const reportStatus = () => this.observe({ method: "thread/status/changed", emittedAtMs: Date.now(), params: { threadId, status: enrichedThread.status } });
+      if (!waiting) reportStatus();
       if (statusType(enrichedThread) === "active") this.replayActiveTurn(enrichedThread);
+      if (waiting) reportStatus();
     } finally {
       this.subscribing.delete(threadId);
     }

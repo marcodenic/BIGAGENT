@@ -135,6 +135,8 @@ function agentSessionId(entry: Json) {
 
 function registryState(state?: string) {
   const normalized = state?.toLowerCase();
+  // Interactive processes use status, background sessions use state.
+  if (normalized === "waiting") return "blocked";
   return normalized === "busy" ? "working" : normalized;
 }
 
@@ -158,8 +160,9 @@ export function claudeRegistryEvent(entry: Json, previousState?: string): AgentE
     label = "READY";
     detail = "Claude is idle";
   } else if (rawState === "blocked") {
-    status = "waiting";
-    kind = "input.requested";
+    const permission = /^(permission prompt|sandbox request)$/i.test(waitingDetail ?? "");
+    status = permission ? "approval" : "waiting";
+    kind = permission ? "approval.requested" : "input.requested";
     label = "NEEDS YOU";
     detail = waitingDetail || "Claude needs input";
   } else if (rawState === "done") {
@@ -215,6 +218,7 @@ export function claudeRegistryEvent(entry: Json, previousState?: string): AgentE
       lastMessage: rawState === "done" ? text(entry.summary, entry.result) : undefined,
       registryId: entry.id,
       registryState: rawState,
+      resumedFromWait: rawState === "working" && registryState(previousState) === "blocked",
     },
   };
 }

@@ -1,7 +1,7 @@
 {
   "name": "big-agent",
   "private": true,
-  "version": "0.1.24",
+  "version": "0.1.25",
   "desktopName": "big-agent",
   "description": "An ambient room-scale display for autonomous agents",
   "author": "BIG AGENT contributors",
@@ -22,6 +22,7 @@
     "package:dir": "pnpm build && electron-builder --dir",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:layout": "electron scripts/check-layout.cjs",
     "smoke": "node scripts/smoke-test.mjs",
     "checksums": "node scripts/checksums.mjs"
   },

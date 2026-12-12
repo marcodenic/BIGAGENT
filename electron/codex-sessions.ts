@@ -202,11 +202,11 @@ function updateLiveRollout(path: string) {
     if (entry.type === "response_item") {
       const responseType = text(payload.type);
       const callId = text(payload.call_id, text(payload.callId));
-      if (responseType === "custom_tool_call" && callId) {
+      if ((responseType === "custom_tool_call" || responseType === "function_call") && callId) {
         state.items = state.items.filter((item) => item.callId !== callId);
         const normalized = normalizeCodexToolCall(payload);
         pushLiveItem(state, normalized, timestamp, callId, text(normalized.item.status) !== "completed");
-      } else if (responseType === "custom_tool_call_output" && callId) {
+      } else if ((responseType === "custom_tool_call_output" || responseType === "function_call_output") && callId) {
         completeLiveCall(state, callId, timestamp);
       } else if (responseType === "reasoning") {
         // Activity does not depend on access to reasoning text. Do not read

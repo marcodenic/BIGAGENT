@@ -37,18 +37,22 @@
   letter-spacing: -.05em;
   color: #b5baaa;
 }
-.agent-stage { position: relative; flex: 1; min-height: 0; isolation: isolate; }
-.app .message-first .agent-stage > .matrix-face {
+.agent-stage { position: relative; flex: 1; min-height: 0; isolation: isolate; container: stage / size; }
+.app .workstream.message-first .agent-stage > .matrix-face {
   display: block;
   left: 50%;
   top: 50%;
   right: auto;
   bottom: auto;
-  width: min(118%, 76cqh);
+  width: min(100%, 160cqh);
   height: auto;
   max-height: none;
   transform: translate(-50%, -50%);
   opacity: .95;
+}
+.app .workstream.message-first .agent-stage > .official-grok-face {
+  /* Allow for transparent SVG padding while leaving room for motion in the gutter. */
+  width: min(110%, 100cqh);
 }
 /* Extend the row's clip edge to the window while keeping its content inset. */
 .app:not(.agent-tile-board) .workstream-board:has(.message-first) {
@@ -57,28 +61,24 @@
 .app:not(.agent-tile-board) .workstream.message-first {
   padding-left: var(--app-gutter);
 }
-.app:not(.agent-tile-board) .message-first .agent-sidebar:has(> .agent-stage > .official-grok-face) > :is(.agent-stage, .sidebar-status) {
-  margin-left: calc(-1 * var(--app-gutter));
-}
-.app:not(.agent-tile-board) .message-first .agent-stage:has(> .official-grok-face) {
-  container-type: size;
-}
-.app:not(.agent-tile-board) .message-first .agent-stage > .official-grok-face {
-  /* Overscan the renderer's view box while sharing the status centerline. */
-  width: min(120%, 100cqh);
-}
 .sidebar-status { position: relative; z-index: 2; flex: none; text-align: center; color: var(--status-color); padding-top: 4px; }
 .sidebar-status strong { display: block; font: 500 clamp(11px, min(1.1cqw, 4.8cqh), 20px)/1.2 "Geist Mono Variable", monospace; overflow-wrap: anywhere; letter-spacing: .04em; }
 .sidebar-status span { display: block; margin-top: 3px; color: #94998b; font: 400 clamp(10px, min(.85cqw, 3.8cqh), 15px)/1.2 "Geist Mono Variable", monospace; }
 /* Keep the same wrapped text footprint when planning ends, so the status and
    flexible character stage retain their positions at every sidebar width. */
 .sidebar-status span[aria-hidden="true"] { visibility: hidden; }
-.app .message-first .agent-sidebar .agent-preview {
+.app .message-first .agent-stage > .agent-preview {
   --preview-max-width: 100%;
-  --preview-height: min(24cqh, 150px);
-  flex-shrink: 0;
-  align-self: center;
-  margin-top: 8px;
+  --preview-height: min(34cqh, 150px);
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  max-width: 65%;
+  margin: 0;
+}
+@container stage (height < 200px) {
+  .agent-preview figcaption { display: none; }
 }
 .message-heading {
   grid-column: 2;

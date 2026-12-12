@@ -262,6 +262,24 @@ function hookEvents(envelope: TelemetryEnvelope) {
     detail: narrative || (kind === "reasoning" ? "Planning the next step" : "Writing a response"),
     meta: { rawEventName: rawName, activityClass: "narrative", narrativeKind: kind },
   });
+  if (envelope.product === "claude" && eventName === "notification") {
+    const type = key(payload.notification_type ?? payload.notificationType);
+    if (type === "permissionprompt") return [makeEvent(envelope, payload, "approval", "approval.requested", {
+      ...common, phase: "waiting", detail: "Permission required", tool: toolName,
+    })];
+    if (["agentneedsinput", "elicitationdialog", "elicitationurldialog"].includes(type)) {
+      return [makeEvent(envelope, payload, "waiting", "input.requested", { ...common, phase: "waiting", detail: "Claude needs input" })];
+    }
+  }
+  // A single tool can fail while Claude continues the same turn. StopFailure
+  // is the terminal event. Keep raw tool errors out of the public message.
+  if (envelope.product === "claude" && eventName === "posttoolusefailure") {
+    const interrupted = payload.is_interrupt === true;
+    return [makeEvent(envelope, payload, "working", "command.end", {
+      ...common, phase: "receiving", tool: toolName, label: interrupted ? "TOOL INTERRUPTED" : "TOOL FAILED",
+      detail: `${toolName ?? "Tool"} ${interrupted ? "was interrupted" : "failed"}`,
+    })];
+  }
   if (/permissiondenied/.test(eventName)) return [makeEvent(envelope, payload, "working", "activity", { ...common, phase: "receiving", label: "DENIED", detail: "Permission denied", tool: toolName })];
   if (/permission|approval/.test(eventName)) return [makeEvent(envelope, payload, "approval", "approval.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Permission required", tool: toolName })];
   if (/question|inputrequested|userinput/.test(eventName)) return [makeEvent(envelope, payload, "waiting", "input.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Input required" })];
@@ -600,9 +618,9 @@ function codexEvents(envelope: TelemetryEnvelope) {
   };
   const threadId = text(basePayload.threadId);
   const turnId = text(basePayload.turnId);
-  const codexOccurrence = root.emittedAtMs ?? params.timestamp ?? (/threadstarted|threadstatuschanged|threadclosed|threadarchived|threaddeleted/.test(eventType) ? envelope.receivedAt : "");
+  const codexOccurrence = root.emittedAtMs ?? params.timestamp ?? (/threadstarted|threadstatuschanged|threadclosed|threadarchived|threaddeleted|^error$/.test(eventType) ? envelope.receivedAt : "");
   const common = {
-    identity: `${text(root.id) ?? "notification"}|${rawType}|${threadId}|${turnId}|${text(item.id)}|${codexOccurrence}|${stableToken(JSON.stringify({ status: params.status, turnStatus: turn.status, plan: params.plan, itemStatus: item.status, delta: params.delta, text: item.text, summary: item.summary }))}`,
+    identity: `${text(root.id) ?? "notification"}|${rawType}|${threadId}|${turnId}|${text(item.id)}|${codexOccurrence}|${stableToken(JSON.stringify({ status: params.status, turnStatus: turn.status, plan: params.plan, itemStatus: item.status, willRetry: params.willRetry, delta: params.delta, text: item.text, summary: item.summary }))}`,
     meta: { rawEventName: rawType },
   };
   if (/threadstarted|threadstart/.test(eventType)) return [makeEvent(envelope, basePayload, envelope.format === "codex-json" ? "thinking" : "idle", "session.start", { ...common, phase: envelope.format === "codex-json" ? "starting" : "idle", label: envelope.format === "codex-json" ? "STARTING" : "READY", detail: "Codex session started" })];
@@ -615,7 +633,8 @@ function codexEvents(envelope: TelemetryEnvelope) {
     if (statusType === "systemerror") return [makeEvent(envelope, basePayload, "error", "error", { ...common, phase: "failed", detail: "Codex session encountered a system error" })];
     if (statusType === "notloaded") return [makeEvent(envelope, basePayload, "complete", "session.end", { ...common, phase: "completing", label: "DONE", detail: "Codex session closed" })];
     if (statusType === "idle") return [makeEvent(envelope, basePayload, "idle", "turn.end", { ...common, phase: "idle", label: "READY", detail: "Codex is idle" })];
-    if (activeFlags.some((flag) => /approval|input/.test(flag))) return [makeEvent(envelope, basePayload, "approval", "approval.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Codex needs approval" })];
+    if (activeFlags.includes("waitingonuserinput")) return [makeEvent(envelope, basePayload, "waiting", "input.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Codex needs input" })];
+    if (activeFlags.some((flag) => /approval/.test(flag))) return [makeEvent(envelope, basePayload, "approval", "approval.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Codex needs approval" })];
     if (statusType === "active") return [makeEvent(envelope, basePayload, "thinking", "activity", { ...common, phase: "planning", label: "THINKING", detail: "Codex is active" })];
   }
   if (/requestapproval|approvalrequest/.test(eventType)) return [makeEvent(envelope, basePayload, "approval", "approval.requested", { ...common, phase: "waiting", label: "NEEDS YOU", detail: "Codex needs approval", tool: text(item.tool, item.name, params.tool) })];
@@ -628,13 +647,16 @@ function codexEvents(envelope: TelemetryEnvelope) {
     if (envelope.format === "codex-json") return [makeEvent(envelope, basePayload, "complete", "session.end", { ...common, phase: "completing", detail: /interrupt/.test(status) ? "Codex was interrupted" : "Codex completed" })];
     return [makeEvent(envelope, basePayload, "idle", "turn.end", { ...common, phase: "idle", label: "READY", detail: /interrupt/.test(status) ? "Codex turn interrupted" : "Codex turn completed" })];
   }
-  if (/planupdated|plan/.test(eventType) || itemType === "plan") return [makeEvent(envelope, basePayload, "thinking", "plan", { ...common, phase: "planning", detail: "Updating the plan", plan: planSteps(item.plan, item.steps, item.items, params.plan, params.steps, root.plan) })];
   // Text and command-output delta notifications are transport fragments, not
   // stable activity steps. Promoting each fragment makes the headline flicker
   // token-by-token and floods the trail. Final item/completed notifications
   // carry the complete public reasoning summary or agent response below.
   if (/delta$/.test(eventType)) return [];
-  if (/agentmessagedelta|agentmessage/.test(eventType) || itemType === "agentmessage") {
+  if (/plan/.test(eventType) || itemType === "plan") return [makeEvent(envelope, basePayload, "thinking", "plan", { ...common, phase: "planning", detail: "Updating the plan", plan: planSteps(item.plan, item.steps, item.items, params.plan, params.steps, root.plan) })];
+  if (itemType === "imageview") return [makeEvent(envelope, basePayload, "searching", "activity", {
+    ...common, phase: "searching", label: "INSPECTING", tool: "view_image", target: text(item.path), detail: "Inspecting an image",
+  })];
+  if (/agentmessage/.test(eventType) || itemType === "agentmessage") {
     const detail = text(item.text);
     if (!detail) return /itemstarted/.test(eventType)
       ? [makeEvent(envelope, basePayload, "working", "activity", { ...common, phase: "responding", label: "RESPONDING", detail: "Writing a response" })] : [];
@@ -729,7 +751,11 @@ function codexEvents(envelope: TelemetryEnvelope) {
     const activity = toolActivity(toolName);
     return [makeEvent(envelope, basePayload, activity.status, "command.start", { ...common, ...activity })];
   }
-  if (/error|failed/.test(eventType)) return [makeEvent(envelope, basePayload, "error", "error", { ...common, phase: "failed", detail: text(params.message, root.message) || "Codex reported an error" })];
+  if (eventType === "error" && params.willRetry === true) return [makeEvent(envelope, basePayload, "working", "activity", {
+    ...common, phase: "retrying", label: "RETRYING", detail: "Codex is retrying",
+    meta: { ...common.meta, activityClass: "telemetry" },
+  })];
+  if (/error|failed/.test(eventType)) return [makeEvent(envelope, basePayload, "error", "error", { ...common, phase: "failed", detail: text(nested(params, "error").message, params.message, root.message) || "Codex reported an error" })];
   return [];
 }
 

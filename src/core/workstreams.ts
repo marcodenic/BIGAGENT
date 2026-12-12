@@ -92,10 +92,14 @@ export function applySessionEvent(
   // Claude's registry can discover a run after its live hooks already started
   // it. Its synthetic start is an observation, not another user request.
   // Apply source precedence before that start can invent a new run ID.
-  if (previous && event.meta?.registryState === "working" && activeStatuses.has(previous.state.status)
+  if (previous && (event.meta?.registryState === "working" || event.meta?.registryState === "blocked") && activeStatuses.has(previous.state.status)
     && sourcePriority(previous.source) > sourcePriority(source)) {
-    if (previous.state.phase !== "starting") return sessions;
-    const state = reduceEvent(previous.state, { ...event, kind: "activity" }, now);
+    // A wait can be visible only in the CLI registry. A routine busy poll
+    // must not dismiss a hook's permission request or replace live activity.
+    const blocked = event.meta.registryState === "blocked";
+    const resumed = event.meta.resumedFromWait && previous.state.attention;
+    if (!blocked && !resumed && previous.state.phase !== "starting") return sessions;
+    const state = reduceEvent(previous.state, blocked ? event : { ...event, kind: "activity" }, now);
     return { ...sessions, [sessionId]: { ...previous, state, updatedAt: now } };
   }
   const parentSessionId = metaText(event, "parentSessionId") ?? previous?.parentSessionId ?? "";

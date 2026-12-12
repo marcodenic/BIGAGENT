@@ -36,6 +36,11 @@ it("tracks fallback tests, tool completion, and text-free reasoning through real
   expect(current()).toMatchObject({ status: "working" });
   write("event_msg", { type: "item_started", turn_id: "turn", item: { type: "Reasoning", summary: [] } });
   expect(current()).toMatchObject({ status: "thinking" });
+  write("response_item", { type: "function_call", call_id: "test", name: "exec_command", arguments: JSON.stringify({ cmd: "npm test" }) });
+  expect(current()).toMatchObject({ status: "testing", command: "npm test" });
+  write("response_item", { type: "function_call_output", call_id: "test", output: "private tool output" });
+  expect(current()).toMatchObject({ status: "working" });
+  expect(JSON.stringify(codexDesktopSessions())).not.toContain("private tool output");
 });
 
 it.each(["turn_aborted", "task_interrupted", "turn_cancelled", "task_complete"])("settles a rollout on %s without a turn ID and survives later polling", (terminalType) => {

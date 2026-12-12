@@ -53,6 +53,22 @@ type ProviderHarness = {
   disconnect(): void;
 };
 
+it.each([["waitingOnUserInput", "waiting"], ["waitingOnApproval", "approval"]])("preserves %s when replaying a loaded turn", async (flag, expected) => {
+  const hub = new TelemetryHub();
+  const provider = new CodexAppServerProvider(hub, () => {});
+  const harness = provider as unknown as ProviderHarness;
+  harness.connected = true;
+  vi.spyOn(harness, "refreshDesktopState").mockResolvedValue();
+  const status = { type: "active", activeFlags: [flag] };
+  vi.spyOn(harness, "request").mockImplementation(async method => method === "thread/loaded/list"
+    ? { data: ["cli"] }
+    : { thread: { id: "cli", status, turns: [{ id: "turn", status: "inProgress", items: [{ type: "agentMessage", text: "A question." }] }] } });
+  await harness.reconcileLoadedThreads();
+  expect(hub.eventsBySource()["codex-app-server"].at(-1)?.status).toBe(expected);
+  expect(harness.threads.get("cli")?.status).toEqual(status);
+  provider.stop();
+});
+
 it("resubscribes after disconnect, follows every page, and retires vanished children", async () => {
   const hub = new TelemetryHub();
   const provider = new CodexAppServerProvider(hub, () => {});

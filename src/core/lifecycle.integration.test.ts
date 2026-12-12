@@ -16,6 +16,65 @@ function apply(sessions: Record<string, AgentSession>, event: AgentEvent, now: n
 }
 
 describe("end-to-end lifecycle projection", () => {
+  it("keeps Claude permission reminders visible and treats a failed tool as recoverable", () => {
+    let sessions: Record<string, AgentSession> = {};
+    let now = 1000;
+    const hook = (name: string, fields: Record<string, unknown> = {}) => {
+      const [event] = normalizeTelemetry({
+        source: "claude-hooks", product: "claude", transport: "http", format: "hook", receivedAt: ++now,
+        payload: { session_id: "claude", prompt_id: "prompt", hook_event_name: name, ...fields },
+      });
+      sessions = apply(sessions, event, now);
+    };
+    hook("UserPromptSubmit");
+    hook("MessageDisplay", { message_id: "reply", index: 0, delta: "Checking the build." });
+    hook("PermissionRequest", { tool_name: "Bash" });
+    hook("Notification", { notification_type: "permission_prompt" });
+    expect(sessions.claude.state).toMatchObject({ status: "approval", attention: true });
+    hook("PostToolUseFailure", { tool_name: "Bash", error: "private tool output" });
+    expect(sessions.claude.state).toMatchObject({ status: "working", attention: false, endedAt: null });
+    expect(JSON.stringify(sessions.claude)).not.toContain("private tool output");
+    expect(currentMessage(sessions.claude, false)).toBe("Checking the build.");
+    hook("Notification", { notification_type: "elicitation_dialog" });
+    expect(sessions.claude.state.status).toBe("waiting");
+    hook("StopFailure", { error: "rate_limit" });
+    expect(sessions.claude.state).toMatchObject({ status: "error", attention: true });
+  });
+
+  it("reconciles an interactive Claude wait and resume without resetting a live hook turn", () => {
+    const message = normalizeTelemetry({
+      source: "claude-hooks", product: "claude", transport: "http", format: "hook", receivedAt: 1000,
+      payload: { session_id: "cli", prompt_id: "prompt", hook_event_name: "MessageDisplay", message_id: "m", index: 0, delta: "Checking the build." },
+    })[0];
+    let sessions = apply({}, message, 1000);
+    const wait = claudeRegistryEvent({ sessionId: "cli", status: "waiting", waitingFor: "permission prompt" }, "busy");
+    expect(wait?.kind).toBe("approval.requested");
+    sessions = apply(sessions, wait!, 2000);
+    expect(sessions.cli.state).toMatchObject({ status: "approval", attention: true });
+    sessions = apply(sessions, claudeRegistryEvent({ sessionId: "cli", status: "busy" }, "waiting")!, 3000);
+    expect(sessions.cli.state).toMatchObject({ status: "thinking", attention: false, startedAt: 1000 });
+    expect(sessions.cli.runId).toBe("prompt");
+    expect(currentMessage(sessions.cli, false)).toBe("Checking the build.");
+    expect(claudeRegistryEvent({ sessionId: "cli", status: "waiting", waitingFor: "input needed" })?.kind).toBe("input.requested");
+  });
+
+  it("keeps a Codex retry live and still reports the final error for the same turn", () => {
+    const hub = new TelemetryHub();
+    let sessions: Record<string, AgentSession> = {};
+    let now = 1000;
+    hub.onEvent(event => { sessions = apply(sessions, event, ++now); });
+    const send = (method: string, fields: Record<string, unknown>) => hub.ingest({
+      source: "codex-app-server", product: "codex", transport: "json-rpc", format: "codex-app-server",
+      payload: { method, params: { threadId: "cli", turnId: "turn", ...fields } },
+    });
+    send("item/completed", { item: { type: "agentMessage", text: "Checking the build." } });
+    send("error", { willRetry: true, error: { message: "Reconnecting" } });
+    expect(sessions.cli.state).toMatchObject({ phase: "retrying", attention: false, endedAt: null });
+    expect(currentMessage(sessions.cli, false)).toBe("Checking the build.");
+    send("error", { willRetry: false, error: { message: "Connection lost" } });
+    expect(sessions.cli.state).toMatchObject({ status: "error", attention: true, detail: "Connection lost" });
+  });
+
   it("assembles Claude display batches and retains them across empty final batches and tool traffic", () => {
     const hub = new TelemetryHub();
     let sessions: Record<string, AgentSession> = {};

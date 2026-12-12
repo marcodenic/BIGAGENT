@@ -7,6 +7,13 @@ function envelope(format: TelemetryEnvelope["format"], payload: unknown, source 
 }
 
 describe("telemetry normalization", () => {
+  it("keeps Codex image inspections available to the preview overlay", () => {
+    const [event] = normalizeTelemetry(envelope("codex-app-server", {
+      method: "item/completed", params: { threadId: "thread", turnId: "turn", item: { type: "imageView", path: "/tmp/view.png" } },
+    }));
+    expect(event).toMatchObject({ tool: "view_image", target: "/tmp/view.png", phase: "searching" });
+  });
+
   it("ignores internal Codex approval reviewers across lifecycle notifications", () => {
     for (const format of ["codex-app-server", "codex-json"] as const) {
       for (const method of ["thread/started", "turn/started", "turn/completed"]) {
@@ -358,6 +365,10 @@ describe("telemetry normalization", () => {
       params: { threadId: "thread-1", turnId: "turn-1", itemId: "command-1", delta: "test output" },
     }, "codex-app-server"));
 
+    const plan = normalizeTelemetry(envelope("codex-app-server", {
+      method: "item/plan/delta", params: { threadId: "thread-1", turnId: "turn-1", delta: "Inspect" },
+    }));
+    expect(plan).toEqual([]);
     expect(reasoning).toEqual([]);
     expect(message).toEqual([]);
     expect(output).toEqual([]);
