@@ -1,8 +1,6 @@
-# BIG AGENT 0.1.23 preview
+# BIG AGENT 0.1.24 preview
 
-- Recognize Claude sessions that report `busy` and keep the timer tied to the current request.
-- Show Claude's live activity before the first reply arrives, then keep the latest reply visible through tool activity and completion.
-- Preserve the reported Claude model when session updates carry a generic model name.
+- Center the workstream status directly beneath the animation, including when the animation scales down to fit a shorter window.
 
 ## Downloads
 

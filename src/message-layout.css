@@ -57,15 +57,15 @@
 .app:not(.agent-tile-board) .workstream.message-first {
   padding-left: var(--app-gutter);
 }
-.app:not(.agent-tile-board) .message-first .agent-stage:has(> .official-grok-face) {
+.app:not(.agent-tile-board) .message-first .agent-sidebar:has(> .agent-stage > .official-grok-face) > :is(.agent-stage, .sidebar-status) {
   margin-left: calc(-1 * var(--app-gutter));
+}
+.app:not(.agent-tile-board) .message-first .agent-stage:has(> .official-grok-face) {
   container-type: size;
 }
 .app:not(.agent-tile-board) .message-first .agent-stage > .official-grok-face {
-  left: 0;
-  width: min(116%, 100cqh);
-  /* Offset the transparent space in the renderer's view box. */
-  transform: translate(-8%, -50%);
+  /* Overscan the renderer's view box while sharing the status centerline. */
+  width: min(120%, 100cqh);
 }
 .sidebar-status { position: relative; z-index: 2; flex: none; text-align: center; color: var(--status-color); padding-top: 4px; }
 .sidebar-status strong { display: block; font: 500 clamp(11px, min(1.1cqw, 4.8cqh), 20px)/1.2 "Geist Mono Variable", monospace; overflow-wrap: anywhere; letter-spacing: .04em; }
