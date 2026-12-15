@@ -17,11 +17,22 @@ async function measure(privacy) {
   await document.fonts.ready;
   await Promise.all([...document.querySelectorAll(".agent-preview img")].map(image => image.decode()));
   await Promise.all(document.getAnimations().filter(a => ["row-arrive", "preview-arrive"].includes(a.animationName)).map(a => a.finished));
+  await new Promise(requestAnimationFrame);
   return [...document.querySelectorAll(".message-first")].map(row => {
     const box = selector => row.querySelector(selector)?.getBoundingClientRect().toJSON();
+    const copy = row.querySelector(".message-copy");
+    const font = parseFloat(getComputedStyle(copy).fontSize);
+    const focus = box(".message-focus");
+    const container = copy.parentElement;
+    const previous = container.style.fontSize;
+    container.style.fontSize = `${font + 1}px`;
+    const largerFits = copy.getBoundingClientRect().height <= focus.height && copy.scrollWidth <= copy.clientWidth;
+    container.style.fontSize = previous;
     return {
       row: row.getBoundingClientRect().left, column: box(".agent-sidebar"), stage: box(".agent-stage"),
       status: box(".sidebar-status"), face: box(".agent-stage svg"), preview: box(".agent-preview"),
+      focus, copy: box(".message-copy"), font, largerFits,
+      clipped: copy.scrollHeight > copy.clientHeight || copy.scrollWidth > copy.clientWidth,
     };
   });
 }
@@ -35,6 +46,12 @@ async function check(width, height, count) {
     await win.loadFile(join(__dirname, "../out/renderer/index.html"), { query: { count: String(count) } });
     const read = privacy => win.webContents.executeJavaScript(`(${measure})(${privacy})`);
     const withPreview = await read(false);
+    if (count === 1) {
+      win.setSize(width, 520);
+      const [resized] = await read(false);
+      assert.ok(resized.font < withPreview[0].font && !resized.clipped, "refit on window resize");
+      win.setSize(width, height);
+    }
     const withoutPreview = await read(true);
     assert.equal(withPreview.length, count);
     assert.equal(withoutPreview.length, count);
@@ -48,6 +65,20 @@ async function check(width, height, count) {
       assert.ok(preview.width > 0 && preview.top >= stage.top && preview.bottom <= status.top);
       assert.deepEqual(face, withoutPreview[index].face);
       assert.deepEqual(status, withoutPreview[index].status);
+    });
+    for (const { focus, copy } of [...withPreview, ...withoutPreview]) {
+      assert.ok(copy.top >= focus.top && copy.bottom <= focus.bottom, "keep text inside its own row");
+    }
+    const [update, longUpdate] = withPreview;
+    assert.equal(update.clipped, false, "show the entire paragraph");
+    assert.equal(update.largerFits, false, "use the largest font that fits the paragraph");
+    if (longUpdate) {
+      assert.equal(longUpdate.font, 16);
+      assert.ok(longUpdate.clipped, "clamp very long messages at a readable size");
+    }
+    withoutPreview.forEach(({ font, clipped }, index) => {
+      assert.equal(clipped, false);
+      assert.ok(font > withPreview[index].font, "grow when a shorter message replaces an update");
     });
     console.log(`Passed ${width}x${height}, ${count} row(s)`);
   } finally {

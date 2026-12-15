@@ -107,8 +107,8 @@
 }
 .message-panel > ol { flex: 1; min-height: 0; display: grid; grid-auto-rows: minmax(0, 1fr); gap: 12px; list-style: none; padding: 0; margin: 0; }
 .agent-message { min-width: 0; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: clamp(8px, 2cqh, 20px); }
-.message-focus { display: grid; align-content: safe center; min-height: 0; overflow: hidden; font: 400 clamp(24px, min(5cqw, 14cqh), 100px)/1.17 "Geist Variable", system-ui, sans-serif; letter-spacing: -.035em; }
-.message-copy { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--message-lines, 6); overflow: hidden; overflow-wrap: anywhere; }
+.message-focus { display: flex; flex-direction: column; justify-content: safe center; min-height: 0; overflow: hidden; font: 400 16px/1.17 "Geist Variable", system-ui, sans-serif; letter-spacing: -.035em; }
+.message-copy { padding-block: .06em; flex: none; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .message-focus.awaiting-update { font-size: clamp(16px, min(2cqw, 7cqh), 28px); color: #929789; }
 .app .message-first .rolling-activity { --activity-row-height: clamp(20px, 7cqh, 34px); border-top: 1px solid #292e24; padding-top: 5px; overflow: hidden; }
 .app .message-first .agent-step { display: flex; gap: 8px; font: 400 clamp(10px, min(1.3cqw, 4.8cqh), 20px)/1.25 "Geist Mono Variable", monospace; padding: 0; }
@@ -132,7 +132,6 @@
 .app.agent-tile-board .message-first .message-heading { flex-wrap: wrap; gap: 4px 8px; font-size: 10px; }
 .app.agent-tile-board .message-first .message-heading .model-identity { max-width: 100%; }
 .app.agent-tile-board .message-first .message-agent-name { max-width: 40%; }
-.app.agent-tile-board .message-first .message-focus { font-size: clamp(19px, min(6cqw, 12cqh), 40px); }
 .app.agent-tile-board .message-first .sidebar-status strong { font-size: 11px; }
 .app.agent-tile-board .message-first .sidebar-status span { font-size: 10px; }
 
@@ -144,7 +143,6 @@
   .message-heading { flex-wrap: wrap; gap: 4px 8px; }
   .message-heading .model-identity { max-width: 100%; }
   .message-agent-name { max-width: 45%; }
-  .message-focus { font-size: clamp(21px, min(7cqw, 10cqh), 40px); }
   .sidebar-status strong { font-size: 11px; }
   .sidebar-status span { font-size: 10px; }
   .app .message-first .agent-tool { display: none; }

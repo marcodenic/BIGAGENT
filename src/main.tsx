@@ -373,26 +373,58 @@ function AgentPreview({ path, privacy }: { path: string; privacy: boolean }) {
   </figure>;
 }
 
+function fitMessage(focus: HTMLElement, copy: HTMLElement) {
+  const { height } = focus.getBoundingClientRect();
+  if (!height) return;
+
+  // Measure the full paragraph before deciding whether it needs an ellipsis.
+  let low = 16;
+  let high = Math.floor(height);
+  focus.style.fontSize = `${low}px`;
+  copy.style.webkitLineClamp = "";
+  copy.style.overflowWrap = "";
+  // Allow breaks inside paths or identifiers too wide even at the minimum.
+  if (copy.scrollWidth > copy.clientWidth) copy.style.overflowWrap = "anywhere";
+  if (copy.getBoundingClientRect().height > height) {
+    const style = getComputedStyle(copy);
+    const available = height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    copy.style.webkitLineClamp = String(Math.max(1, Math.floor(available / parseFloat(style.lineHeight))));
+    return;
+  }
+
+  while (low < high) {
+    const size = Math.ceil((low + high) / 2);
+    focus.style.fontSize = `${size}px`;
+    if (copy.getBoundingClientRect().height <= height && copy.scrollWidth <= copy.clientWidth) low = size;
+    else high = size - 1;
+  }
+  focus.style.fontSize = `${low}px`;
+}
+
 const AgentLine = memo(function AgentLine({ agent, privacy }: { agent: AgentSession; privacy: boolean }) {
   const message = currentMessage(agent, privacy);
   const focus = useRef<HTMLDivElement>(null);
+  const copy = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = focus.current;
-    if (!element) return;
-    const fit = () => {
-      const lineHeight = Number.parseFloat(getComputedStyle(element).lineHeight);
-      element.style.setProperty("--message-lines", String(Math.max(1, Math.floor(element.clientHeight / lineHeight))));
-    };
+    const text = copy.current;
+    if (!element || !text || !message) return;
+    const fit = () => fitMessage(element, text);
     const observer = new ResizeObserver(fit);
     observer.observe(element);
-    fit();
-    void document.fonts?.ready.then(fit);
-    return () => observer.disconnect();
+    document.fonts.addEventListener("loadingdone", fit);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener("loadingdone", fit);
+      element.style.fontSize = "";
+      text.style.webkitLineClamp = "";
+      text.style.overflowWrap = "";
+    };
   }, [message]);
   const telemetry = activitySteps(agent, privacy, 80).filter(step => step.narrativeKind === null).slice(0, 1);
   return <li className={`agent-message status-${agent.state.status}`}>
     <div ref={focus} className={`message-focus ${message ? "" : "awaiting-update"}`}>
-      <span className="message-copy" title={message}>{message || "Waiting for an update"}</span>
+      <span ref={copy} className="message-copy" title={message}>{message || "Waiting for an update"}</span>
     </div>
     <RollingActivity steps={telemetry} />
   </li>;
