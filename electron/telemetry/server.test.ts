@@ -58,3 +58,25 @@ describe("local telemetry receiver hardening", () => {
     expect(trustedTelemetryOrigin("null")).toBe(false);
   });
 });
+
+it("observes Grok Build Terminal UI hooks over HTTP without turning tool failures into terminal errors", async () => {
+  const { hub, url } = await receiver();
+  for (const [hookEventName, fields] of [
+    ["UserPromptSubmit", { prompt: "private request" }],
+    ["PreToolUse", { toolName: "Read" }],
+    ["PostToolUseFailure", { toolName: "Read", error: "private result" }],
+    ["Stop", {}],
+    ["UserPromptSubmit", {}],
+    ["StopFailure", {}],
+  ] as const) {
+    const response = await fetch(`${url}/hooks/grok`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hookEventName, sessionId: "terminal", workspaceRoot: "/work/project", ...fields }),
+    });
+    expect(response.status).toBe(204);
+  }
+  const events = hub.eventsBySource()["grok-hooks"];
+  expect(events.map(event => event.kind)).toEqual(["turn.start", "command.start", "command.end", "turn.end", "turn.start", "error"]);
+  expect(events.every(event => event.meta?.sessionId === "terminal" && event.meta.workstreamName === "project")).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("private");
+});

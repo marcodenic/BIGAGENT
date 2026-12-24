@@ -71,7 +71,7 @@ describe("official structured provider setup", () => {
     expect(removeCopilotHookSettings(configured)).toEqual({ ...original, version: 1 });
   });
 
-  it("installs Grok HTTP lifecycle hooks plus its authoritative idle backstop", () => {
+  it("installs Grok HTTP lifecycle hooks and retains the legacy idle backstop", () => {
     const original = { hooks: { Stop: [{ hooks: [{ type: "command", command: "./audit.sh" }] }] } };
     const configured = mergeGrokHookSettings(original);
     const notification = (configured.hooks as Record<string, Array<Record<string, unknown>>>).Notification;
@@ -81,6 +81,18 @@ describe("official structured provider setup", () => {
     expect(grokHooksConfigured(configured)).toBe(true);
     expect(mergeGrokHookSettings(configured)).toEqual(configured);
     expect(removeGrokHookSettings(configured)).toEqual(original);
+  });
+
+  it("migrates only BIG AGENT's obsolete Grok StopCancelled hook", () => {
+    const configured = mergeGrokHookSettings({});
+    const hooks = configured.hooks as Record<string, unknown[]>;
+    expect(hooks.StopCancelled).toBeUndefined();
+    const user = { hooks: [{ type: "command", command: "./audit.sh" }] };
+    const old = { hooks: { ...hooks, StopCancelled: [user, ...hooks.Stop] } };
+    expect(grokHooksConfigured(old)).toBe(false);
+    const migrated = mergeGrokHookSettings(old);
+    expect(grokHooksConfigured(migrated)).toBe(true);
+    expect(removeGrokHookSettings(migrated)).toEqual({ hooks: { StopCancelled: [user] } });
   });
 
   it("preserves Windsurf hooks without enabling transcript capture", () => {

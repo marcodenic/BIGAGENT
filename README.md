@@ -51,14 +51,14 @@ These commands apply only to BIG AGENT; they do not disable Gatekeeper system-wi
 | --- | --- |
 | Codex | Local session files + App Server daemon |
 | Claude Code (Desktop local Code sessions + CLI) | HTTP hooks + agent registry |
-| Grok Build | HTTP lifecycle hooks |
-| Cursor | Thought + lifecycle hooks |
+| Grok Build CLI (`grok`) | HTTP lifecycle hooks |
+| Cursor / Grok Build Agents Window | Shared desktop hooks for messages and activity |
 | Gemini CLI | Lifecycle hooks + OpenTelemetry |
 | GitHub Copilot CLI | Lifecycle hooks |
 | Windsurf / Devin Desktop | Cascade lifecycle hooks |
 | OpenCode | Global plugin + SSE |
 
-Hosted Grok Bot and hosted Copilot jobs are not claimed as local integrations because they do not expose an equivalent localhost event feed.
+For Grok Build, choose **SET UP GROK** for the terminal or **SET UP DESKTOP** for the Agents Window. [Grok Bot](https://docs.grok.com/grok-bot/computer-and-apps) is a separate assistant. BIG AGENT cannot monitor Grok Bot chats or hosted Copilot jobs through these local hooks.
 
 Codex session files are monitored automatically, including Desktop versions that use a private App Server. No Codex restart or startup order is required. Live App Server events take priority for the same turn; unrelated desktop tasks remain visible. Set `BIG_AGENT_CODEX_FALLBACK=0` to disable session-file monitoring.
 

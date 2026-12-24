@@ -43,7 +43,7 @@ const COPILOT_EVENTS = [
 
 const GROK_EVENTS = [
   "SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse",
-  "PostToolUseFailure", "PermissionDenied", "Stop", "StopFailure", "StopCancelled",
+  "PostToolUseFailure", "PermissionDenied", "Stop", "StopFailure",
   "SubagentStart", "SubagentStop", "PreCompact", "PostCompact",
 ] as const;
 
@@ -187,13 +187,15 @@ export function mergeGrokHookSettings(settings: unknown): Json {
 export function grokHooksConfigured(settings: unknown) {
   const hooks = object(object(settings).hooks);
   return everyEventConfigured(settings, GROK_EVENTS, containsGrokHttp)
+    && !(Array.isArray(hooks.StopCancelled) && hooks.StopCancelled.some(containsGrokHttp))
     && Array.isArray(hooks.Notification)
     && (hooks.Notification as unknown[]).some((entry) => object(entry).matcher === "idle_prompt" && containsGrokHttp(entry));
 }
 
 export function removeGrokHookSettings(settings: unknown) {
   const managed = (hook: Json) => hook.type === "http" && isLocalTelemetryUrl(hook.url, "/hooks/grok");
-  const root = removeNestedHooks(settings, GROK_EVENTS, managed);
+  // StopCancelled was installed by earlier versions of BIG AGENT.
+  const root = removeNestedHooks(settings, [...GROK_EVENTS, "StopCancelled"], managed);
   return removeNestedHooks(root, ["Notification"], (hook, group) => group.matcher === "idle_prompt" && managed(hook));
 }
 
@@ -433,16 +435,23 @@ export function createStructuredHookProviders(executable: string, bridgeScript: 
   };
   const specs: HookProviderSpec[] = [
     {
-      id: "grok", label: "GROK BUILD", transport: "HTTP LIFECYCLE HOOKS", executableNames: ["grok"],
+      id: "grok", label: "GROK BUILD CLI", transport: "HTTP LIFECYCLE HOOKS", executableNames: ["grok"],
       executableCandidates: [process.env.GROK_CLI_PATH, join(home, ".local", "bin", "grok"), join(home, ".grok", "bin", "grok")],
       setupLabel: "SET UP GROK", launchLabel: "OPEN GROK", restartAfterSetup: true,
       ...jsonSetup(grokPath, grokHooksConfigured, (value) => mergeGrokHookSettings(value), (value) => removeGrokHookSettings(value)),
     },
     {
-      id: "cursor", label: "CURSOR", transport: "THOUGHT + LIFECYCLE HOOKS", executableNames: ["cursor"],
+      id: "cursor", label: "CURSOR / GROK BUILD", transport: "DESKTOP AGENT HOOKS", executableNames: ["cursor"],
       desktop: true,
-      executableCandidates: [process.env.CURSOR_PATH, process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Programs", "cursor", "Cursor.exe") : undefined, "/usr/bin/cursor", "/usr/local/bin/cursor", "/Applications/Cursor.app/Contents/Resources/app/bin/cursor"],
-      setupLabel: "SET UP CURSOR", launchLabel: "OPEN CURSOR", restartAfterSetup: false,
+      executableCandidates: [
+        process.env.CURSOR_PATH,
+        process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, "Programs", "cursor", "Cursor.exe") : undefined,
+        "/usr/bin/cursor", "/usr/local/bin/cursor",
+        "/Applications/Grok Build.app/Contents/Resources/app/bin/cursor",
+        "/Applications/Grok Build.app/Contents/MacOS/Cursor",
+        "/Applications/Cursor.app/Contents/Resources/app/bin/cursor",
+      ],
+      setupLabel: "SET UP DESKTOP", launchLabel: "OPEN DESKTOP", restartAfterSetup: false,
       ...jsonSetup(cursorPath, cursorHooksConfigured, mergeCursorHookSettings, (value) => removeCursorHookSettings(value)),
     },
     {

@@ -325,7 +325,7 @@ else {
     registerIpc();
     telemetryHub.onEvent((event) => {
       send("big-agent:event", event);
-      if (event.meta?.product === "claude" && event.meta?.source === "claude-hooks") claudeProvider?.noteHookEvent();
+      if (event.meta?.product === "claude" && event.meta?.source === "claude-hooks") claudeProvider?.noteHookEvent(event);
       const structured = structuredProviders.find((provider) => provider.health().id === event.meta?.product);
       structured?.noteEvent();
       if (event.meta?.product === "codex" && event.meta?.source !== "codex-desktop-fallback") {

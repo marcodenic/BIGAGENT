@@ -24,13 +24,19 @@ Supports local sessions in Claude Desktop’s **Code** tab and the standalone Cl
 
 The explicit **SET UP CLAUDE** action installs official HTTP observation hooks for session, prompt, message, tool, permission, subagent, task, stop, and compaction events. Ordinary startup only inspects the configuration, and **REMOVE INTEGRATION** removes BIG AGENT's entries. Existing Claude settings and hook actions are preserved. The localhost receiver always returns an empty `204`, the documented neutral result, so BIG AGENT cannot affect Claude's behavior. `claude agents --json` supplies an authoritative active-session registry; `--all` is consulted to classify agents that leave the active list.
 
-### Grok Build
+Claude Desktop sessions can be absent from the CLI registry. For a turn already observed through hooks, BIG AGENT also checks `~/.claude/sessions/<pid>.json` for a matching Desktop idle transition. An older idle record or a missing file cannot end a new prompt. A [Claude Stop hook](https://code.claude.com/docs/en/hooks#stop) with an empty background task list can also clear unfinished child rows if their individual stop events were missed.
 
-BIG AGENT installs xAI's official HTTP hook handlers in `~/.grok/hooks/big-agent.json`. `UserPromptSubmit` marks activity; `Stop`, `StopFailure`, and `StopCancelled` cover turn outcomes; and the documented `idle_prompt` notification is installed as the idle backstop. Tool, subagent, compaction, and session events use the same feed. This integration applies to Grok Build. The hosted Grok Bot product is not advertised because it has no documented passive public event feed.
+### Grok Build CLI
 
-### Cursor
+Choose **SET UP GROK** under **GROK BUILD CLI**, then start a new `grok` session. BIG AGENT installs [Terminal UI HTTP hooks](https://docs.grok.com/build/features/hooks) in `~/.grok/hooks/big-agent.json`. Check the loaded hooks with `/hooks`. A prompt starts a turn, `Stop` ends it and `StopFailure` reports a failed turn. An individual tool failure leaves the turn active.
 
-BIG AGENT merges official global hooks into `~/.cursor/hooks.json`. In addition to session, tool, stop, and subagent boundaries, `afterAgentThought` and `afterAgentResponse` provide provider-designated narrative text. Cursor reloads its hook file automatically.
+### Cursor and Grok Build Agents Window
+
+Choose **SET UP DESKTOP** under **CURSOR / GROK BUILD**. Both desktop apps use the same [Agents Window hooks](https://docs.grok.com/build/agents-window/hooks) in `~/.cursor/hooks.json`. This single setup covers both apps. BIG AGENT uses conversation and generation IDs to separate turns, reads public updates from `afterAgentThought` and `afterAgentResponse`, and distinguishes a completed turn from an aborted or failed turn.
+
+### Grok Bot
+
+BIG AGENT cannot automatically track Grok Bot chats. Even when [local execution](https://docs.grok.com/grok-bot/approvals-security-and-privacy) is enabled, the desktop assistant has no documented local turn feed. Its [team inference hooks](https://docs.grok.com/grok-bot/inference-hooks) send model data to an HTTPS service and are outside BIG AGENT's local integration.
 
 ### Gemini CLI
 

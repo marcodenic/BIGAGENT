@@ -119,6 +119,7 @@ function plural(count: number, one: string, many = `${one}S`) {
 
 function providerIcon(provider: string, model: string) {
   const identity = `${provider} ${model}`.toLowerCase();
+  if (identity.includes("grok") || identity.includes("xai")) return { src: grokIcon, name: "Grok", brand: "grok" };
   if (identity.includes("anthropic") || identity.includes("claude")) return { src: claudeIcon, name: "Claude", brand: "claude" };
   if (identity.includes("openai") || identity.includes("gpt") || identity.includes("o1") || identity.includes("o3")) return { src: openaiIcon, name: "OpenAI", brand: "openai" };
   if (identity.includes("google") || identity.includes("gemini")) return { src: geminiIcon, name: "Google Gemini", brand: "gemini" };

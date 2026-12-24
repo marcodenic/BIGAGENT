@@ -89,6 +89,14 @@ export function applySessionEvent(
 ) {
   const sessionId = metaText(event, "sessionId") ?? `${source}:ambient`;
   const previous = sessions[sessionId];
+  // Trailing output can arrive after Stop with a message-specific turn ID
+  // or no ID at all. Only new work should reopen the row.
+  if (event.meta?.product === "claude" && previous?.state.endedAt != null && previous.state.status !== "idle") {
+    if (event.meta.rawEventName === "MessageDisplay" || event.kind === "command.end") return sessions;
+    const observedAt = metaTime(event, "registryUpdatedAt");
+    if (observedAt !== undefined && observedAt <= previous.state.endedAt
+      && (event.meta.registryState === "working" || event.meta.registryState === "blocked")) return sessions;
+  }
   // Claude's registry can discover a run after its live hooks already started
   // it. Its synthetic start is an observation, not another user request.
   // Apply source precedence before that start can invent a new run ID.
@@ -158,10 +166,25 @@ export function applySessionEvent(
     || (sameRun ? previous.latestNarrative : "") || "";
   if (startedAt !== undefined) state.startedAt = startedAt;
   if (completedAt !== undefined && !activeStatuses.has(state.status)) state.endedAt = completedAt;
-  return {
+  const next: Record<string, AgentSession> = {
     ...sessions,
     [sessionId]: { id: sessionId, runId, source, parentSessionId, workstreamId, workstreamName, sessionTitle, agentName, agentRole, agentPath, agentTaskTitle, modelProvider, model, effort, lastMessage, latestNarrative, messageStream, state, updatedAt: now },
   };
+  // A missing SubagentStop otherwise pins the entire workstream indefinitely.
+  // Require an explicit empty task registry, not just a quiet parent.
+  if (event.kind === "turn.end" && event.meta?.product === "claude" && event.meta.noBackgroundTasks === true) {
+    for (const child of Object.values(sessions)) {
+      if (child.parentSessionId !== sessionId || child.source !== "claude-hooks"
+        || child.state.attention || !activeStatuses.has(child.state.status)) continue;
+      const end: AgentEvent = {
+        version: 1, id: `${event.id}-${child.id}`, timestamp: event.timestamp,
+        kind: "turn.end", status: "idle", detail: "Claude subagent finished",
+        meta: { source: child.source, product: "claude", sessionId: child.id, parentSessionId: sessionId },
+      };
+      next[child.id] = { ...child, state: reduceEvent(child.state, end, now), updatedAt: now };
+    }
+  }
+  return next;
 }
 
 export function replaceSessionSource(

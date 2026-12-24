@@ -8,6 +8,8 @@ Codex monitoring reads the local `~/.codex/state_5.sqlite`, `logs_2.sqlite`, `se
 
 When a Claude hook omits its model, BIG AGENT reads up to 256 KB from the end of that session’s transcript under `~/.claude/projects` (`CLAUDE_CONFIG_DIR` overrides the config directory). Subagents use their own transcript in the session’s `subagents` folder. Only the latest matching assistant model name and explicitly reported effort are added to telemetry; transcript messages are not retained or forwarded by this lookup. Missing or unreadable transcripts do not interrupt activity reporting.
 
+While a Claude turn is active, BIG AGENT also checks numeric process records in `~/.claude/sessions` for a matching Desktop session that has become idle. This read-only check uses the session ID, entrypoint, status and status change time. It skips key files and does not import other sessions.
+
 Provider configuration changes are opt-in. Depending on what you enable, BIG AGENT may add clearly identifiable entries to:
 
 - `~/.local/share/applications/chatgpt.desktop`

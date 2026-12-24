@@ -143,3 +143,56 @@ it("does not replace a child's real turn with a late spawn result", () => {
   const child = groupWorkstreams(sessions, 2_000)[0].agents.find(agent => agent.id === "child");
   expect(child).toMatchObject({ runId: "child-turn", parentSessionId: "root", state: { startedAt: 1_000 } });
 });
+
+it("expires a Claude Desktop turn despite a scheduled wakeup, late display batch and passive notification", () => {
+  const hub = new TelemetryHub();
+  let sessions = {};
+  hub.onEvent(event => { sessions = applySessionEvent(sessions, event, Date.parse(event.timestamp), "claude-hooks"); });
+  const hook = (hook_event_name: string, receivedAt: number, extra = {}) => hub.ingest({
+    source: "claude-hooks", product: "claude", transport: "http", format: "hook", receivedAt,
+    payload: { session_id: "root", hook_event_name, ...extra },
+  });
+  hook("UserPromptSubmit", 1000, { prompt_id: "p" });
+  hook("Stop", 2000, { prompt_id: "p", session_crons: [{ id: "future" }], last_assistant_message: "Finished." });
+  expect(groupWorkstreams(sessions, 2000)[0].status).toBe("complete");
+  hook("MessageDisplay", 2100, { turn_id: "display", message_id: "m", index: 1, final: true, delta: "" });
+  hook("Notification", 2300, { notification_type: "plugin_notification" });
+  const stale = claudeRegistryEvent({ sessionId: "root", status: "busy", statusUpdatedAt: 1500 })!;
+  sessions = applySessionEvent(sessions, stale, 3000, "claude-agents");
+  expect(groupWorkstreams(sessions, 22001)).toEqual([]);
+  hook("UserPromptSubmit", 24000, { prompt_id: "next" });
+  expect(groupWorkstreams(sessions, 24000)[0].status).toBe("thinking");
+});
+
+it("releases Claude children missing SubagentStop when Stop confirms no background tasks remain", () => {
+  const hub = new TelemetryHub();
+  let sessions = {};
+  hub.onEvent(event => { sessions = applySessionEvent(sessions, event, Date.parse(event.timestamp), "claude-hooks"); });
+  const hook = (hook_event_name: string, receivedAt: number, extra = {}) => hub.ingest({
+    source: "claude-hooks", product: "claude", transport: "http", format: "hook", receivedAt,
+    payload: { session_id: "root", hook_event_name, ...extra },
+  });
+  hook("UserPromptSubmit", 1000);
+  hook("SubagentStart", 1100, { agent_id: "child" });
+  hook("PostToolUse", 1200, { agent_id: "child", tool_name: "SubagentHandback" });
+  hook("Stop", 1300, { background_tasks: [{ type: "subagent", id: "child" }] });
+  expect(groupWorkstreams(sessions, 1300)[0].endedAt).toBeNull();
+  hook("Stop", 2000, { background_tasks: [] });
+  hook("PostToolBatch", 2100, { agent_id: "child" });
+  expect(groupWorkstreams(sessions, 2100)[0].agents.map(a => a.state.status)).toEqual(["complete", "complete"]);
+  expect(groupWorkstreams(sessions, 22001)).toEqual([]);
+});
+
+it("tracks separate Grok Build Agents Window conversations and their stop outcomes through Cursor hooks", () => {
+  const hub = new TelemetryHub();
+  let sessions = {};
+  hub.onEvent(event => { sessions = applySessionEvent(sessions, event, Date.parse(event.timestamp), "cursor-hooks"); });
+  for (const [conversation_id, status] of [["one", "completed"], ["two", "aborted"], ["three", "error"]]) {
+    for (const [hook_event_name, receivedAt] of [["beforeSubmitPrompt", 1000], ["stop", 2000]] as const) {
+      hub.ingest({ source: "cursor-hooks", product: "cursor", transport: "http", format: "hook", receivedAt,
+        payload: { conversation_id, generation_id: "generation", hook_event_name, status, model: "grok", workspace_roots: ["/repo"] } });
+    }
+  }
+  expect(groupWorkstreams(sessions, 2000).map(row => row.status)).toEqual(["complete", "error", "stopped"]);
+  expect(groupWorkstreams(sessions, 22001).map(row => row.status)).toEqual(["error"]);
+});

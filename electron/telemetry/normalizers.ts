@@ -211,11 +211,11 @@ function hookEvents(envelope: TelemetryEnvelope) {
   const agentType = text(payload.agent_type, payload.agentType);
   const messageId = text(payload.message_id, payload.messageId);
   const messageIndex = numberValue(payload.index);
-  const hookCanRepeatWithoutId = /sessionstart|sessionend|userpromptsubmit|subagentstart|permissionrequest|notification|precompact|postcompact|stop|subagentstop/.test(eventName);
+  const hookCanRepeatWithoutId = /sessionstart|sessionend|userpromptsubmit|beforesubmitprompt|subagentstart|permissionrequest|notification|precompact|postcompact|stop|subagentstop/.test(eventName);
   const identity = text(payload.event_id, payload.eventId, payload.id) ?? [
     rawName,
-    text(payload.session_id, payload.sessionId),
-    text(payload.turn_id, payload.turnId, payload.execution_id, payload.executionId, payload.prompt_id, payload.promptId),
+    text(payload.session_id, payload.sessionId, payload.conversation_id, payload.conversationId),
+    text(payload.turn_id, payload.turnId, payload.execution_id, payload.executionId, payload.prompt_id, payload.promptId, payload.generation_id, payload.generationId),
     agentId,
     messageId,
     messageIndex,
@@ -270,11 +270,14 @@ function hookEvents(envelope: TelemetryEnvelope) {
     if (["agentneedsinput", "elicitationdialog", "elicitationurldialog"].includes(type)) {
       return [makeEvent(envelope, payload, "waiting", "input.requested", { ...common, phase: "waiting", detail: "Claude needs input" })];
     }
+    // Authentication, plugin notices and background-session announcements
+    // are not evidence that the foreground turn is working.
+    if (type !== "idleprompt" && type !== "quotaautoresumefired") return [];
   }
-  // A single tool can fail while Claude continues the same turn. StopFailure
-  // is the terminal event. Keep raw tool errors out of the public message.
-  if (envelope.product === "claude" && eventName === "posttoolusefailure") {
-    const interrupted = payload.is_interrupt === true;
+  // A tool can fail while the agent continues the same turn. Keep raw tool
+  // errors out of the public message.
+  if (["claude", "grok", "cursor"].includes(envelope.product) && eventName === "posttoolusefailure") {
+    const interrupted = payload.is_interrupt === true || payload.isInterrupt === true;
     return [makeEvent(envelope, payload, "working", "command.end", {
       ...common, phase: "receiving", tool: toolName, label: interrupted ? "TOOL INTERRUPTED" : "TOOL FAILED",
       detail: `${toolName ?? "Tool"} ${interrupted ? "was interrupted" : "failed"}`,
@@ -333,7 +336,18 @@ function hookEvents(envelope: TelemetryEnvelope) {
     return [makeEvent(envelope, payload, "idle", "turn.end", { ...common, phase: "idle", label: "READY", detail: "Agent is idle" })];
   }
   if (/turnend|stop$|stopcancelled/.test(eventName)) {
-    const backgroundWork = [...array(payload.background_tasks), ...array(payload.backgroundTasks), ...array(payload.session_crons), ...array(payload.sessionCrons)];
+    if (envelope.product === "grok" || envelope.product === "cursor") {
+      const outcome = key(payload.status);
+      if (outcome === "error" || outcome === "failed") return [makeEvent(envelope, payload, "error", "error", {
+        ...common, phase: "failed", detail: "Agent turn failed",
+      })];
+      if (eventName === "stopcancelled" || ["aborted", "cancelled", "canceled"].includes(outcome)) {
+        return [makeEvent(envelope, payload, "stopped", "turn.end", { ...common, phase: "idle", detail: "Agent turn stopped" })];
+      }
+    }
+    // A scheduled Claude wakeup is future work, not a running task.
+    const backgroundWork = [...array(payload.background_tasks), ...array(payload.backgroundTasks)];
+    if (envelope.product !== "claude") backgroundWork.push(...array(payload.session_crons), ...array(payload.sessionCrons));
     if (backgroundWork.length) return [makeEvent(envelope, payload, "working", "activity", { ...common, phase: "executing", label: "WORKING", detail: "Background work continues" })];
     // Claude's flag describes an earlier hook continuation, not the outcome
     // of this Stop. Treat this boundary as ended until new activity arrives.
@@ -345,7 +359,10 @@ function hookEvents(envelope: TelemetryEnvelope) {
       phase: "idle",
       label: "READY",
       detail: "Turn finished",
-      meta: { rawEventName: rawName, lastMessage: narrative },
+      meta: {
+        rawEventName: rawName, lastMessage: narrative,
+        noBackgroundTasks: envelope.product === "claude" && Array.isArray(payload.background_tasks ?? payload.backgroundTasks),
+      },
     });
     return narrative ? [narrativeEvent("message"), ended] : [ended];
   }

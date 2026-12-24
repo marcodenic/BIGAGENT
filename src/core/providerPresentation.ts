@@ -44,8 +44,8 @@ export function visibleProviderMessage(providers: ProviderHealth[]) {
   const names: Record<ProviderHealth["id"], string> = {
     codex: "Codex",
     claude: "Claude",
-    grok: "Grok Build",
-    cursor: "Cursor",
+    grok: "Grok Build CLI",
+    cursor: "Cursor / Grok Build",
     gemini: "Gemini CLI",
     copilot: "Copilot CLI",
     windsurf: "Windsurf",

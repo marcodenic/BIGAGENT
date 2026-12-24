@@ -2,7 +2,7 @@ import spawn from "cross-spawn";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import type { AgentEvent, AgentStatus, EventKind } from "../../src/core/protocol";
 import type { TelemetryHub } from "../telemetry/hub";
 import { launchInTerminal } from "./launch";
@@ -14,6 +14,7 @@ import { isLocalTelemetryUrl, telemetryUrl } from "../telemetry/endpoint";
 type Json = Record<string, unknown>;
 
 const claudeHookUrl = () => telemetryUrl("/hooks/claude");
+const claudeConfigRoot = () => process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 export const CLAUDE_HOOK_EVENTS = [
   "SessionStart",
   "SessionEnd",
@@ -218,6 +219,7 @@ export function claudeRegistryEvent(entry: Json, previousState?: string): AgentE
       lastMessage: rawState === "done" ? text(entry.summary, entry.result) : undefined,
       registryId: entry.id,
       registryState: rawState,
+      registryUpdatedAt: typeof entry.statusUpdatedAt === "number" ? entry.statusUpdatedAt : undefined,
       resumedFromWait: rawState === "working" && registryState(previousState) === "blocked",
     },
   };
@@ -231,6 +233,7 @@ export class ClaudeProvider {
   private pollTimer?: NodeJS.Timeout;
   private polling = false;
   private readonly previous = new Map<string, Json>();
+  private readonly activeHooks = new Map<string, number>();
   private lastEventAt?: string;
   private lastReconciledAt?: string;
   private lastError?: string;
@@ -310,7 +313,7 @@ export class ClaudeProvider {
   }
 
   private ensurePolling() {
-    if (!this.binary || this.stopped || this.pollTimer) return;
+    if (this.stopped || this.pollTimer || (!this.binary && !this.activeHooks.size)) return;
     this.pollTimer = setInterval(() => void this.reconcile(), 3_000);
     this.pollTimer.unref();
   }
@@ -320,8 +323,17 @@ export class ClaudeProvider {
     this.publishHealth();
   }
 
-  noteHookEvent() {
+  noteHookEvent(event: AgentEvent) {
     this.lastEventAt = new Date().toISOString();
+    const id = text(event.meta?.sessionId);
+    if (id && !event.meta?.parentSessionId) {
+      if (event.kind === "turn.end" || event.kind === "session.end" || event.kind === "error" || event.status === "idle") {
+        this.activeHooks.delete(id);
+      } else if (event.meta?.rawEventName !== "MessageDisplay" && event.kind !== "command.end") {
+        this.activeHooks.set(id, Date.parse(event.timestamp));
+        this.ensurePolling();
+      }
+    }
     this.publishHealth();
   }
 
@@ -342,6 +354,7 @@ export class ClaudeProvider {
     if (action === "remove") {
       await this.uninstallHooks();
       this.configured = false;
+      this.activeHooks.clear();
       this.lastEventAt = undefined;
       this.publishHealth();
       return;
@@ -350,8 +363,7 @@ export class ClaudeProvider {
   }
 
   private async readSettings() {
-    const configRoot = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-    const settingsPath = join(configRoot, "settings.json");
+    const settingsPath = join(claudeConfigRoot(), "settings.json");
     try {
       const contents = await readFile(settingsPath, "utf8");
       return { settingsPath, settings: contents.trim() ? JSON.parse(contents) as unknown : {} };
@@ -380,10 +392,41 @@ export class ClaudeProvider {
     if (JSON.stringify(restored) !== JSON.stringify(settings)) await writeAtomic(settingsPath, restored);
   }
 
+  // Desktop writes interactive status even when the standalone CLI is absent
+  // or omits Desktop sessions. Only repair observed turns, never discover
+  // historical work or infer completion from a missing file.
+  private async reconcileDesktopIdle() {
+    if (!this.activeHooks.size) return;
+    const dir = join(claudeConfigRoot(), "sessions");
+    const files = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const file of files) {
+      if (!file.isFile() || !/^\d+\.json$/.test(file.name)) continue;
+      let entry: Json;
+      try {
+        entry = object(JSON.parse(await readFile(join(dir, file.name), "utf8")));
+      } catch { continue; } // The process may be updating or removing its entry.
+      if (entry.entrypoint !== "claude-desktop" || entry.status !== "idle") continue;
+      const id = text(entry.sessionId);
+      const endedAt = entry.statusUpdatedAt;
+      if (!id || typeof endedAt !== "number" || !Number.isFinite(endedAt)) continue;
+      const lastActivity = this.activeHooks.get(id);
+      if (this.stopped || lastActivity === undefined || endedAt < lastActivity || endedAt > Date.now()) continue;
+      this.activeHooks.delete(id);
+      const event: AgentEvent = {
+        version: 1, id: `claude-desktop-idle-${id}-${endedAt}`, timestamp: new Date(endedAt).toISOString(),
+        kind: "turn.end", status: "idle", phase: "idle", detail: "Claude is idle",
+        meta: { sessionId: id, completedAtMs: endedAt, registryState: "idle" },
+      };
+      this.hub.ingest({ source: "claude-agents", product: "claude", transport: "desktop-status", format: "protocol", payload: event });
+    }
+  }
+
   private async reconcile() {
-    if (!this.binary || this.stopped || this.polling) return;
+    if (this.stopped || this.polling) return;
     this.polling = true;
     try {
+      await this.reconcileDesktopIdle();
+      if (!this.binary || this.stopped) return;
       const output = await commandOutput(this.binary, ["agents", "--json"]);
       const parsed = JSON.parse(output);
       if (!Array.isArray(parsed)) throw new Error("claude agents --json did not return an array");
@@ -406,6 +449,10 @@ export class ClaudeProvider {
       this.lastError = error instanceof Error ? error.message : String(error);
     } finally {
       this.polling = false;
+      if (!this.binary && !this.activeHooks.size) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = undefined;
+      }
       this.publishHealth();
     }
   }
