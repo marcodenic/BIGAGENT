@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rename, writeFile } from "node:fs/promises";
 import type { Server } from "node:http";
-import { dirname, extname, isAbsolute, join } from "node:path";
+import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { app, BrowserWindow, ipcMain, Menu, dialog } from "electron";
 import type { codexDesktopSessions } from "./codex-sessions";
 import { Worker } from "node:worker_threads";
@@ -15,6 +16,7 @@ import { startOpenCodeSource } from "./telemetry/opencode";
 import { createTelemetryServer, listenTelemetryServer } from "./telemetry/server";
 
 import { IdleDisplay } from "./idle-display";
+import { imagePreview } from "./image-preview";
 
 app.setName("BIG AGENT");
 const smokeTest = process.argv.includes("--smoke-test");
@@ -47,16 +49,6 @@ if (needsNvidiaX11Relaunch) {
   app.exit(0);
 }
 
-const IMAGE_MIME = new Map([
-  [".png", "image/png"],
-  [".jpg", "image/jpeg"],
-  [".jpeg", "image/jpeg"],
-  [".webp", "image/webp"],
-  [".gif", "image/gif"],
-  [".bmp", "image/bmp"],
-  [".avif", "image/avif"],
-]);
-
 let mainWindow: BrowserWindow | null = null;
 let protocolServer: Server | null = null;
 let monitorWorker: Worker | null = null;
@@ -67,10 +59,10 @@ let stopOpenCodeSource: (() => void) | null = null;
 let codexProvider: CodexAppServerProvider | null = null;
 let claudeProvider: ClaudeProvider | null = null;
 let structuredProviders: StructuredHookProvider[] = [];
-let previousSessions = "";
 const telemetryHub = new TelemetryHub();
 const allowCodexFallback = process.env.BIG_AGENT_CODEX_FALLBACK !== "0";
 let localCodexEvents: ReturnType<typeof codexDesktopSessions> = [];
+let fallbackSessions: typeof localCodexEvents = [];
 const providerHealth = new Map<ProviderId, ProviderHealth>();
 const providerOrder: ProviderId[] = ["codex", "claude", "grok", "cursor", "gemini", "copilot", "windsurf", "opencode"];
 
@@ -83,18 +75,9 @@ function send(channel: string, payload: unknown) {
 }
 
 function updateProviderHealth(health: ProviderHealth) {
+  if (isDeepStrictEqual(providerHealth.get(health.id), health)) return;
   providerHealth.set(health.id, health);
   send("big-agent:providers", providerSnapshot());
-}
-
-async function imagePreview(path: string) {
-  if (!isAbsolute(path)) throw new Error("image path must be absolute");
-  const mime = IMAGE_MIME.get(extname(path).toLowerCase());
-  if (!mime) throw new Error("unsupported image format");
-  const metadata = await stat(path);
-  if (!metadata.isFile() || metadata.size > 16 * 1024 * 1024) throw new Error("image is unavailable or too large");
-  const bytes = await readFile(path);
-  return `data:${mime};base64,${bytes.toString("base64")}`;
 }
 
 function publishLocalSessions(available?: boolean) {
@@ -103,21 +86,17 @@ function publishLocalSessions(available?: boolean) {
     codexProvider?.noteLocalFeed(available, [...latest.values()]
       .filter(event => event.status !== "complete" && event.status !== "error" && event.status !== "stopped" && event.status !== "idle").length);
   }
-  const sessions = codexFallbackEvents();
-  telemetryHub.markSource("codex-desktop-fallback", "codex", "rollout-jsonl-fallback", sessions.length ? "live" : "idle", undefined, sessions.length);
-  const serialized = JSON.stringify(sessions);
-  if (serialized !== previousSessions) {
-    send("big-agent:sessions", sessions);
-    previousSessions = serialized;
+  const sessions = localCodexEvents.length ? uncoveredCodexEvents(localCodexEvents, telemetryHub.eventsForSources([
+    "codex-hooks", "codex-app-server", "codex-json",
+  ])) : [];
+  // A handoff reuses the worker's events by reference. Keep the filtered
+  // snapshot itself for getSessions instead of a second copy serialized to JSON.
+  const changed = !isDeepStrictEqual(sessions, fallbackSessions);
+  fallbackSessions = sessions;
+  if (changed || available !== undefined) {
+    telemetryHub.markSource("codex-desktop-fallback", "codex", "rollout-jsonl-fallback", sessions.length ? "live" : "idle", undefined, sessions.length);
   }
-}
-
-function refreshSessions(force = false) {
-  if (!allowCodexFallback) return;
-  // Source handoffs use the cached snapshot immediately. Expensive reads are
-  // serialized in the worker, so they never hold up input or window handling.
-  publishLocalSessions();
-  if (force) monitorWorker?.postMessage("refresh");
+  if (changed) send("big-agent:sessions", sessions);
 }
 
 function startSessionWatcher() {
@@ -134,6 +113,9 @@ function startSessionWatcher() {
     if (message.type === "error") reportError(message.message);
     else if (message.type === "snapshot") {
       localCodexEvents = message.events;
+      for (const event of localCodexEvents) {
+        event.meta = { ...(event.meta as Record<string, unknown>), source: "codex-desktop-fallback", product: "codex", transport: "rollout-jsonl-fallback" };
+      }
       publishLocalSessions(message.available);
     }
   });
@@ -163,19 +145,8 @@ async function smokeTestMonitor() {
   } finally { await worker.terminate(); }
 }
 
-function codexFallbackEvents() {
-  if (!allowCodexFallback) return [];
-  const live = Object.entries(telemetryHub.eventsBySource())
-    .filter(([source]) => ["codex-hooks", "codex-app-server", "codex-json"].includes(source))
-    .flatMap(([, events]) => events);
-  return uncoveredCodexEvents(localCodexEvents, live).map((event) => ({
-    ...event,
-    meta: { ...(event.meta && typeof event.meta === "object" ? event.meta : {}), source: "codex-desktop-fallback", product: "codex", transport: "rollout-jsonl-fallback" },
-  }));
-}
-
 function allSessionEvents() {
-  return [...codexFallbackEvents(), ...Object.values(telemetryHub.eventsBySource()).flat()];
+  return [...fallbackSessions, ...Object.values(telemetryHub.eventsBySource()).flat()];
 }
 
 function startProtocolServer() {
@@ -214,7 +185,7 @@ function registerIpc() {
     if (!(["setup", "retry", "launch", "remove"] as string[]).includes(action)) throw new Error("Unknown provider action");
     if (provider === "codex") {
       await codexProvider?.action(action);
-      refreshSessions(true);
+      monitorWorker?.postMessage("refresh");
     }
     else if (provider === "claude") await claudeProvider?.action(action);
     else await structuredProviders.find((candidate) => candidate.health().id === provider)?.action(action);
@@ -328,10 +299,11 @@ else {
       if (event.meta?.product === "claude" && event.meta?.source === "claude-hooks") claudeProvider?.noteHookEvent(event);
       const structured = structuredProviders.find((provider) => provider.health().id === event.meta?.product);
       structured?.noteEvent();
-      if (event.meta?.product === "codex" && event.meta?.source !== "codex-desktop-fallback") {
+      if (localCodexEvents.length && event.meta?.product === "codex" && event.meta?.source !== "codex-desktop-fallback") {
         // Hand matching turns to the live source without hiding other desktop
         // tasks that are running on a separate server.
-        refreshSessions(true);
+        // The worker already checks for file changes every 250 ms.
+        publishLocalSessions();
       }
     });
     telemetryHub.onHealth((sources) => send("big-agent:sources", sources));

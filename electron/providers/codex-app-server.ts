@@ -30,6 +30,14 @@ function statusType(thread: Json) {
   return string(object(thread.status).type) ?? string(thread.status) ?? "notLoaded";
 }
 
+// A resumed thread can include its entire transcript. Only the initial replay
+// needs the turns. Later notifications just need the thread's identity and status.
+function threadMetadata(thread: Json) {
+  if (!("turns" in thread)) return thread;
+  const { turns: _turns, ...metadata } = thread;
+  return metadata;
+}
+
 function delay(milliseconds: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }
@@ -434,7 +442,7 @@ export class CodexAppServerProvider {
     const notifiedThread = object(params.thread);
     const threadId = string(params.threadId) ?? string(notifiedThread.id);
     if (method === "thread/started" && threadId) {
-      this.threads.set(threadId, notifiedThread);
+      this.threads.set(threadId, threadMetadata(notifiedThread));
       if (!this.subscribed.has(threadId) && !this.subscribing.has(threadId)) void this.subscribeThread(threadId).catch(error => this.handlePollError(error));
     } else if (method === "thread/status/changed" && threadId) {
       const previous = this.threads.get(threadId) ?? { id: threadId };
@@ -451,8 +459,7 @@ export class CodexAppServerProvider {
     const enriched = metadata
       ? { ...message, params: { ...params, thread: Object.keys(notifiedThread).length ? notifiedThread : metadata } }
       : message;
-    this.lastEventAt = new Date().toISOString();
-    this.hub.ingest({ source: SOURCE_ID, product: "codex", transport: "app-server-json-rpc", format: "codex-app-server", payload: enriched });
+    const accepted = this.hub.ingest({ source: SOURCE_ID, product: "codex", transport: "app-server-json-rpc", format: "codex-app-server", payload: enriched });
     // A spawned thread can be announced in the collaboration item before it
     // appears in the loaded-thread poll. Subscribe using the protocol's ID so
     // its own status and activity replace the temporary spawn placeholder.
@@ -468,7 +475,12 @@ export class CodexAppServerProvider {
         // The child may not be resumable yet; loaded-thread polling retries it.
       });
     }
-    this.publishHealth();
+    // Ignored stream fragments must not send the entire provider list to
+    // the renderer on every token. Subscription polling also reports health.
+    if (accepted.length) {
+      this.lastEventAt = new Date().toISOString();
+      this.publishHealth();
+    }
   }
 
   private async reconcileLoadedThreads() {
@@ -517,7 +529,7 @@ export class CodexAppServerProvider {
     if (!this.connected || !this.subscribed.has(threadId) || this.threads.get(threadId) !== previous) return;
     const thread = object(result.thread);
     if (thread.id !== threadId || !thread.status || JSON.stringify(thread.status) === JSON.stringify(previous?.status)) return;
-    this.threads.set(threadId, { ...previous, ...thread });
+    this.threads.set(threadId, { ...previous, ...threadMetadata(thread) });
     this.observe({ method: "thread/status/changed", emittedAtMs: Date.now(), params: { threadId, status: thread.status } });
   }
 
@@ -528,12 +540,11 @@ export class CodexAppServerProvider {
       const thread = object(result.thread);
       if (!Object.keys(thread).length) return;
       const enrichedThread: Json = {
-        ...thread,
+        ...threadMetadata(thread),
         model: result.model,
         modelProvider: result.modelProvider ?? thread.modelProvider,
         reasoningEffort: result.reasoningEffort,
       };
-      this.threads.set(threadId, enrichedThread);
       this.subscribed.add(threadId);
       this.observe({ method: "thread/started", emittedAtMs: Date.now(), params: { thread: enrichedThread } });
       // Replaying historical items clears active flags. Apply a pending
@@ -542,7 +553,7 @@ export class CodexAppServerProvider {
       const waiting = Array.isArray(flags) && flags.some(flag => flag === "waitingOnApproval" || flag === "waitingOnUserInput");
       const reportStatus = () => this.observe({ method: "thread/status/changed", emittedAtMs: Date.now(), params: { threadId, status: enrichedThread.status } });
       if (!waiting) reportStatus();
-      if (statusType(enrichedThread) === "active") this.replayActiveTurn(enrichedThread);
+      if (statusType(enrichedThread) === "active") this.replayActiveTurn(thread);
       if (waiting) reportStatus();
     } finally {
       this.subscribing.delete(threadId);
@@ -550,8 +561,15 @@ export class CodexAppServerProvider {
   }
 
   private replayActiveTurn(thread: Json) {
-    const turns = Array.isArray(thread.turns) ? thread.turns.map(object) : [];
-    const activeTurn = [...turns].reverse().find((turn) => /progress|running|active/i.test(string(turn.status) ?? string(object(turn.status).type) ?? ""));
+    const turns = Array.isArray(thread.turns) ? thread.turns : [];
+    let activeTurn: Json | undefined;
+    for (let index = turns.length - 1; index >= 0; index--) {
+      const turn = object(turns[index]);
+      if (/progress|running|active/i.test(string(turn.status) ?? string(object(turn.status).type) ?? "")) {
+        activeTurn = turn;
+        break;
+      }
+    }
     const threadId = string(thread.id);
     const turnId = string(activeTurn?.id);
     if (!activeTurn || !threadId || !turnId) return;

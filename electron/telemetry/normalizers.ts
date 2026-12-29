@@ -605,6 +605,9 @@ function codexEvents(envelope: TelemetryEnvelope) {
   const item = object(params.item || root.item);
   const rawType = text(root.method, root.type, root.event, item.type) ?? "codex.event";
   const eventType = key(rawType);
+  // The completed item carries the public message or summary. Skip transient
+  // text and command output before building metadata or hashing their payload.
+  if (/delta$/.test(eventType)) return [];
   const itemType = key(item.type);
   const thread = object(params.thread || result.thread);
   // Approval reviewers are internal helpers, not user-visible coding agents.
@@ -664,11 +667,6 @@ function codexEvents(envelope: TelemetryEnvelope) {
     if (envelope.format === "codex-json") return [makeEvent(envelope, basePayload, "complete", "session.end", { ...common, phase: "completing", detail: /interrupt/.test(status) ? "Codex was interrupted" : "Codex completed" })];
     return [makeEvent(envelope, basePayload, "idle", "turn.end", { ...common, phase: "idle", label: "READY", detail: /interrupt/.test(status) ? "Codex turn interrupted" : "Codex turn completed" })];
   }
-  // Text and command-output delta notifications are transport fragments, not
-  // stable activity steps. Promoting each fragment makes the headline flicker
-  // token-by-token and floods the trail. Final item/completed notifications
-  // carry the complete public reasoning summary or agent response below.
-  if (/delta$/.test(eventType)) return [];
   if (/plan/.test(eventType) || itemType === "plan") return [makeEvent(envelope, basePayload, "thinking", "plan", { ...common, phase: "planning", detail: "Updating the plan", plan: planSteps(item.plan, item.steps, item.items, params.plan, params.steps, root.plan) })];
   if (itemType === "imageview") return [makeEvent(envelope, basePayload, "searching", "activity", {
     ...common, phase: "searching", label: "INSPECTING", tool: "view_image", target: text(item.path), detail: "Inspecting an image",

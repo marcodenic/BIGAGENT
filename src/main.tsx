@@ -78,13 +78,19 @@ const activityLabels: Record<AgentStatus, string> = {
   editing: "EDITING", testing: "TESTING", waiting: "WAITING", approval: "APPROVAL", complete: "DONE", stopped: "STOPPED", error: "ERROR",
 };
 
-function useClock() {
-  const [now, setNow] = useState(Date.now());
+const Clock = React.createContext(0);
+
+// One clock for elapsed-time labels. The rows and board are stable children
+// so a tick doesn't rebuild the workstreams or rerender their activity.
+function BoardClock({ running, children }: { running: boolean; children: React.ReactNode }) {
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
-  }, []);
-  return now;
+  }, [running]);
+  return <Clock.Provider value={now}>{children}</Clock.Provider>;
 }
 
 function useViewport() {
@@ -152,15 +158,11 @@ function ModelIdentity({ agents }: { agents: AgentSession[] }) {
   </span>;
 }
 
-function activitySteps(agent: AgentSession, privacy: boolean, limit: number) {
-  return agent.state.recent.flatMap((event, eventIndex) => {
+function activitySteps(agent: AgentSession, privacy: boolean, limit: number, telemetryOnly = false) {
+  const steps = [];
+  for (const [eventIndex, event] of agent.state.recent.entries()) {
     const status = event.status ?? "working";
-    if (eventIndex > 0 && event.meta?.activityClass === "telemetry" && status === "thinking" && !event.tool && !event.command) return [];
-    const label = event.label?.toUpperCase() || activityLabels[status];
-    const tool = event.tool || (event.command ? commandName(event.command) : "");
-    const rawDetail = event.detail || event.command || (event.files?.length ? `Updating ${event.files.slice(0, 2).join(", ")}` : "Working");
-    const detail = privacy ? "Agent activity in progress" : displayText(rawDetail, "Working");
-    const target = privacy ? "" : event.target || "";
+    if (eventIndex > 0 && event.meta?.activityClass === "telemetry" && status === "thinking" && !event.tool && !event.command) continue;
     const narrative = event.meta?.activityClass === "narrative";
     const declaredKind = event.meta?.narrativeKind;
     const narrativeKind = declaredKind === "reasoning" || event.kind === "reasoning.summary"
@@ -170,8 +172,16 @@ function activitySteps(agent: AgentSession, privacy: boolean, limit: number) {
       : declaredKind === "message" || narrative
         ? "message"
         : null;
-    return [{ id: event.id, status, phase: event.phase, label, tool, detail, target, narrativeKind }];
-  }).slice(0, limit);
+    if (telemetryOnly && narrativeKind) continue;
+    const label = event.label?.toUpperCase() || activityLabels[status];
+    const tool = event.tool || (event.command ? commandName(event.command) : "");
+    const rawDetail = event.detail || event.command || (event.files?.length ? `Updating ${event.files.slice(0, 2).join(", ")}` : "Working");
+    const detail = privacy ? "Agent activity in progress" : displayText(rawDetail, "Working");
+    const target = privacy ? "" : event.target || "";
+    steps.push({ id: event.id, status, phase: event.phase, label, tool, detail, target, narrativeKind });
+    if (steps.length >= limit) break;
+  }
+  return steps;
 }
 
 type ActivityStep = ReturnType<typeof activitySteps>[number];
@@ -349,7 +359,7 @@ function latestImagePath(agent: AgentSession) {
   return agent.state.recent.find((event) => event.tool === "view_image" && typeof event.target === "string")?.target ?? "";
 }
 
-function AgentPreview({ path, privacy }: { path: string; privacy: boolean }) {
+function AgentPreview({ path }: { path: string }) {
   const [source, setSource] = useState("");
   const [aspectRatio, setAspectRatio] = useState("16 / 9");
   useEffect(() => {
@@ -357,10 +367,10 @@ function AgentPreview({ path, privacy }: { path: string; privacy: boolean }) {
     let disposed = false;
     setSource("");
     setAspectRatio("16 / 9");
-    if (!path || privacy || !desktop) return;
+    if (!desktop) return;
     desktop.imagePreview(path).then((value) => { if (!disposed) setSource(value); }).catch(() => undefined);
     return () => { disposed = true; };
-  }, [path, privacy]);
+  }, [path]);
   if (!source) return null;
   const name = path.split(/[\\/]/).pop() || "Visual context";
   return <figure className="agent-preview">
@@ -422,7 +432,7 @@ const AgentLine = memo(function AgentLine({ agent, privacy }: { agent: AgentSess
       text.style.overflowWrap = "";
     };
   }, [message]);
-  const telemetry = activitySteps(agent, privacy, 80).filter(step => step.narrativeKind === null).slice(0, 1);
+  const telemetry = activitySteps(agent, privacy, 1, true);
   return <li className={`agent-message status-${agent.state.status}`}>
     <div ref={focus} className={`message-focus ${message ? "" : "awaiting-update"}`}>
       <span ref={copy} className="message-copy" title={message}>{message || "Waiting for an update"}</span>
@@ -432,7 +442,7 @@ const AgentLine = memo(function AgentLine({ agent, privacy }: { agent: AgentSess
 });
 
 function WorkstreamElapsed({ workstream }: { workstream: Workstream }) {
-  const now = useClock();
+  const now = React.useContext(Clock);
   return <time>{formatElapsed(workstreamElapsed(workstream, now))}</time>;
 }
 
@@ -456,14 +466,13 @@ function AgentTeam({ agents, privacy, family }: { agents: AgentSession[]; privac
   </section>;
 }
 
-const WorkstreamRow = memo(function WorkstreamRow({ workstream, personality, privacy, agentLimit }: { workstream: Workstream; personality: number; privacy: boolean; agentLimit: number }) {
+const WorkstreamRow = memo(function WorkstreamRow({ workstream, personality, privacy, agentLimit, showPreview }: { workstream: Workstream; personality: number; privacy: boolean; agentLimit: number; showPreview: boolean }) {
   const children = workstream.agents.filter(agent => Boolean(agent.parentSessionId));
   const parents = workstream.agents.filter(agent => !agent.parentSessionId);
   const visibleAgents = parents.slice(0, agentLimit);
   const extra = parents.length - visibleAgents.length;
-  const previewPath = workstream.agents.map(latestImagePath).find(Boolean) ?? "";
-  const rootAgents = workstream.agents.filter((agent) => !agent.parentSessionId);
-  const titledAgents = rootAgents.some((agent) => agent.sessionTitle) ? rootAgents : workstream.agents;
+  const previewPath = showPreview && !privacy ? workstream.agents.map(latestImagePath).find(Boolean) : undefined;
+  const titledAgents = parents.some((agent) => agent.sessionTitle) ? parents : workstream.agents;
   const sessionTitles = [...new Set(titledAgents.map((agent) => displayText(agent.sessionTitle, "")).filter((title) => title && title.toLowerCase() !== workstream.name.toLowerCase()))];
   const sessionTitle = privacy || !sessionTitles.length ? "" : `${sessionTitles[0]}${sessionTitles.length > 1 ? ` +${sessionTitles.length - 1}` : ""}`;
   return <article className={`workstream message-first status-${workstream.status} ${children.length ? "has-team" : "single-agent"} ${workstream.attention ? "needs-attention" : ""}`}>
@@ -472,7 +481,7 @@ const WorkstreamRow = memo(function WorkstreamRow({ workstream, personality, pri
       <WorkstreamElapsed workstream={workstream} />
       <div className="agent-stage">
         <FaceVisual status={parents[0]?.state.status ?? workstream.status} phase={parents[0]?.state.phase ?? workstream.phase} label={workstream.label} seed={personality} personality={personality} attention={workstream.attention} />
-        <AgentPreview path={previewPath} privacy={privacy} />
+        {previewPath && <AgentPreview path={previewPath} />}
       </div>
       <div className="sidebar-status">
         <strong>{workstream.label}</strong>
@@ -492,7 +501,7 @@ const WorkstreamRow = memo(function WorkstreamRow({ workstream, personality, pri
   </article>;
 }, (previous, next) => {
   if (previous.personality !== next.personality || previous.privacy !== next.privacy
-    || previous.agentLimit !== next.agentLimit) return false;
+    || previous.agentLimit !== next.agentLimit || previous.showPreview !== next.showPreview) return false;
   const a = previous.workstream;
   const b = next.workstream;
   return a.id === b.id && a.name === b.name && a.status === b.status && a.phase === b.phase
@@ -578,6 +587,7 @@ function App() {
   const { sessions, recap } = runState;
   const setSessions = (update: (old: Record<string, AgentSession>) => Record<string, AgentSession>) => setRunState(old => {
     const sessions = update(old.sessions);
+    if (sessions === old.sessions) return old;
     return { sessions, recap: advanceRunRecap(old.recap, sessions, Date.now()) };
   });
   const showRecap = recap?.status === "complete" && !Object.values(sessions).some(agent => agent.state.status === "error");
@@ -590,7 +600,8 @@ function App() {
   const [providerOnboardingDone, setProviderOnboardingDone] = useState(providerOnboardingComplete);
   const [providerSetupOpen, setProviderSetupOpen] = useState(() => !providerOnboardingComplete());
   const completionSound = useCompletionSound(recap?.status, Boolean(showRecap) && !providerSetupOpen);
-  const now = useClock();
+  const [expiryTick, setExpiryTick] = useState(0);
+  const now = useMemo(() => Date.now(), [sessions, expiryTick]);
   const viewport = useViewport();
   const workstreams = useMemo(() => groupWorkstreams(sessions, now), [sessions, now]);
   const {
@@ -599,7 +610,14 @@ function App() {
     attentionCount,
     recentlyDone,
     boardWorkstreams,
+    nextExpiry,
   } = useMemo(() => projectWorkstreamPresentation(workstreams, now), [workstreams, now]);
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const delay = Math.max(0, Math.min(nextExpiry - Date.now(), 2_147_483_647));
+    const timer = window.setTimeout(() => setExpiryTick(tick => tick + 1), delay);
+    return () => window.clearTimeout(timer);
+  }, [nextExpiry, expiryTick]);
   const useAgentTiles = boardWorkstreams.length > 5;
   const displayWorkstreams = boardWorkstreams;
   const rowBudget = (viewport.height - 64) / Math.max(1, useAgentTiles ? Math.ceil(displayWorkstreams.length / 3) : displayWorkstreams.length);
@@ -647,7 +665,7 @@ function App() {
 
   useEffect(() => {
     const desktop = desktopApi();
-    if (!desktop) return;
+    if (!desktop || !providerSetupOpen) return;
     let disposed = false;
     const update = (payload: unknown) => { if (!disposed) setProviders(providerHealthList(payload)); };
     const stop = desktop.onProviders(update);
@@ -655,7 +673,7 @@ function App() {
       if (!disposed) setSyncError(error instanceof Error ? error.message : String(error));
     });
     return () => { disposed = true; stop(); };
-  }, []);
+  }, [providerSetupOpen]);
 
   const providerAction = (provider: ProviderHealth["id"], action: ProviderAction["id"]) => {
     const desktop = desktopApi();
@@ -708,7 +726,9 @@ function App() {
       : showRecap
         ? <RunCelebration key={recap.startedAt} recap={recap} />
       : displayWorkstreams.length > 0
-      ? <section className="workstream-board" aria-live="polite">{displayWorkstreams.map((workstream) => <WorkstreamRow key={workstream.id} workstream={workstream} personality={faceHash(workstream.agents[0].workstreamId)} privacy={privacy} agentLimit={agentLimit} />)}</section>
+      ? <BoardClock running={liveAgents.length > 0}>
+          <section className="workstream-board" aria-live="polite">{displayWorkstreams.map((workstream) => <WorkstreamRow key={workstream.id} workstream={workstream} personality={faceHash(workstream.agents[0].workstreamId)} privacy={privacy} agentLimit={agentLimit} showPreview={!useAgentTiles && viewport.width > 620} />)}</section>
+        </BoardClock>
       : <OperationalReady />}
 
     <nav className="board-controls" aria-label="Display controls">

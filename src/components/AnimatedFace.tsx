@@ -20,6 +20,7 @@ const ShippedGrokBotRenderer = OfficialGrokBotRenderer as ComponentType<{
   shape: AnimatedFaceShape;
   inkGradient: { from: string; to: string; angle: number };
   paused: boolean;
+  still: boolean;
 }>;
 
 function AnimatedFaceComponent({ status, phase, seed, personality, attention, size, shape, color, expression }: {
@@ -37,8 +38,16 @@ function AnimatedFaceComponent({ status, phase, seed, personality, attention, si
   const container = useRef<HTMLSpanElement>(null);
   const [paused, setPaused] = useState(() => document.hidden);
   const baseState = expression ?? animatedStateForStatus(status, attention, phase);
-  const requestedState = useActivityVariant(baseState, personality, paused, expression !== undefined);
-  const state = useFaceTimeline(requestedState, attention || status === "waiting" || status === "approval" || status === "error", paused);
+  const { requestedState, reducedMotion } = useActivityVariant(baseState, personality, paused, expression !== undefined);
+  const state = useFaceTimeline(requestedState, attention || status === "waiting" || status === "approval" || status === "error", paused || reducedMotion);
+  const [settled, setSettled] = useState<AnimatedFaceState | null>(null);
+  useEffect(() => {
+    setSettled(null);
+    if (reducedMotion || (state !== "idle" && state !== "happy")) return;
+    const timer = window.setTimeout(() => setSettled(state), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [state, reducedMotion]);
+  const still = reducedMotion || settled === state;
   const selectedShape = shape ?? personalityShape(personality);
   const palette = useMemo(() => color ? OFFICIAL_GROK_COLORS[color] : personalityPalette(personality), [color, personality]);
   const style = useMemo(() => ({
@@ -75,12 +84,15 @@ function AnimatedFaceComponent({ status, phase, seed, personality, attention, si
     style={style}
   >
     <ShippedGrokBotRenderer
+      // A fresh pose drops any leftover particles and never freezes a blink.
+      key={still ? `still-${state}-${selectedShape}` : "animated"}
       id={`big-agent-grok-${reactId}`}
-      className="official-grok-renderer"
+      className={still || paused ? "official-grok-renderer" : "official-grok-renderer is-animating"}
       state={state}
       shape={selectedShape}
       inkGradient={inkGradient}
       paused={paused}
+      still={still}
     />
   </span>;
 }

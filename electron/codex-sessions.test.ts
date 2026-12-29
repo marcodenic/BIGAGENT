@@ -41,6 +41,20 @@ describe("Codex desktop rollout telemetry", () => {
     });
   });
 
+  it("keeps file and tool targets without caching diffs or unrelated inputs", () => {
+    const payload = "x".repeat(65_536);
+    expect(normalizeCodexRolloutItem({
+      type: "FileChange", changes: [{ path: "src/app.ts", diff: payload }],
+    }).item).toEqual({ changes: [{ path: "src/app.ts" }] });
+    for (const type of ["McpToolCall", "DynamicToolCall", "Extension"]) {
+      const { item } = normalizeCodexRolloutItem({
+        type, name: "write", input: { workdir: "/tmp/example", body: payload },
+      });
+      expect(item).toMatchObject({ tool: "write", target: "/tmp/example" });
+      expect(JSON.stringify(item)).not.toContain(payload);
+    }
+  });
+
   it("converts rollout file URLs into previewable local paths", () => {
     expect(normalizeCodexRolloutItem({
       type: "ImageView",

@@ -7,6 +7,16 @@ function event(sessionId: string, threadId: string, status: "thinking" | "testin
 }
 
 describe("workstream projection", () => {
+  it("only schedules the next visible expiry and skips expired parents kept for context", () => {
+    let sessions = applySessionEvent({}, event("root", "project", "complete", "Done"), 1_000);
+    sessions = applySessionEvent(sessions, normalizeSimpleEvent({ status: "thinking", meta: { sessionId: "child", parentSessionId: "root" } }), 1_200);
+    sessions = applySessionEvent(sessions, normalizeSimpleEvent({ status: "stopped", meta: { sessionId: "other" } }), 2_000);
+    const project = (now: number) => projectWorkstreamPresentation(groupWorkstreams(sessions, now), now);
+    expect(project(21_000).nextExpiry).toBe(21_001);
+    expect(project(21_001).nextExpiry).toBe(22_001);
+    expect(project(22_001).nextExpiry).toBe(Infinity);
+  });
+
   it("keeps idle parents and nested children together without merging independent tasks", () => {
     let sessions = {};
     for (const [id, parent, status] of [["root", "", "idle"], ["child", "root", "thinking"], ["grandchild", "child", "testing"], ["other", "", "thinking"]] as const) {

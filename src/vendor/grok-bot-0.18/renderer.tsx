@@ -4,10 +4,11 @@
  * Source: dist/renderer/assets/index-UbX-y3il.js
  * Renderer SHA-256: ef4e9831b65d39633f09c9ad0c083b98b7ebf52e3bb558182aee5bde31f876fa
  * React/jsx-runtime bindings and the final export were added. The explicitly
- * marked local performance patch reuses scratch storage and avoids redundant
- * DOM writes without changing the shipped state machine or animation math.
+ * marked local performance patches reuse eye geometry, share a frame clock
+ * and support a single settled pose for quiet screens and reduced motion.
  */
 import * as S from "react";
+import { animateFace } from "../../components/faceFrames";
 import { jsx, jsxs } from "react/jsx-runtime";
 const p = { jsx, jsxs };
 
@@ -573,7 +574,7 @@ const z_t = (n10, e) => {
   return zke[0] = Number.isFinite(t) ? t : Re, zke[1] = Number.isFinite(s) ? s : Re, zke;
 };
 const wie = [{ h: 48, d: 0.5 }, { h: 28, d: 0.382 }, { h: 14, d: 0.27 }, { h: 6, d: 0.177 }];
-const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob", size: r, className: i, gazeTarget: o = null, emphasis: l = false, spinSignal: c = 0, badgeColor: u = "var(--gb-badge, #1d9bf0)", paused: d = false, pose: m = { turn: 0, tilt: 0, roll: 0, scale: 1 }, eyeTopology: f = false, poseHome: h = { turn: 0, tilt: 0, roll: 0 }, faceTune: y, uniformEyes: k = false, eyeScale: v = 1, inkGradient: b = null }, x) {
+const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob", size: r, className: i, gazeTarget: o = null, emphasis: l = false, spinSignal: c = 0, badgeColor: u = "var(--gb-badge, #1d9bf0)", paused: d = false, still = false, pose: m = { turn: 0, tilt: 0, roll: 0, scale: 1 }, eyeTopology: f = false, poseHome: h = { turn: 0, tilt: 0, roll: 0 }, faceTune: y, uniformEyes: k = false, eyeScale: v = 1, inkGradient: b = null }, x) {
   const N = S.useId().replace(/[:]/g, ""), E = S.useRef(null), A = S.useRef(null), I = S.useRef(null), P = S.useRef(null), J = S.useRef(o);
   J.current = o;
   const O = S.useRef(l);
@@ -602,7 +603,7 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
   const W = S.useRef(d), H = S.useRef(() => {
   });
   S.useEffect(() => {
-    W.current = d, d || H.current();
+    W.current = d;
   }, [d]);
   const G = S.useRef(null), Y = S.useRef(null);
   S.useEffect(() => {
@@ -612,7 +613,7 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
   S.useEffect(() => {
     X.current = e, se.current = performance.now();
   }, [e]), S.useEffect(() => {
-    const Q = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const Q = still;
     let ae = [u3[0][0], u3[0][1]], ce = ae;
     const xe = tc(1);
     let Se = 0;
@@ -629,12 +630,13 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
     const yt = Math.PI;
     let it = null, $e = 0, Ze = 0, wt = 0, Ke = 0, ot = 0, tt = 0, ct = 0, lt = [], pt = 0, St = 0, Nt = 0, Yt = -1, Ft = 0;
     const vn = tc(0), Sn = tc(0);
-    let ln = [], xn = -1, Vt = -0.7, Nn = 0, _n = performance.now(), ss = 0;
+    let ln = [], xn = -1, Vt = -0.7, Nn = 0, _n = performance.now();
     const On = performance.now();
     let Ns = null, vs = -1e9;
     // Local output-equivalent performance patch: the shipped loop allocated
     // 96 point arrays per frame per face and rewrote unchanged eye paths.
     const xne = [u3[0][0].map(() => [0, 0]), u3[0][1].map(() => [0, 0])], Vne = [[0, 0], [0, 0]], pne = ["", ""];
+    let previousEyes, previousBlend;
     let Mne = false;
     const en = (ze, Pt = 7) => {
       if (ze === Se && xe.t === 1) return;
@@ -1152,11 +1154,17 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
       let mt = 0, Dt = false;
       rn && (mt = rn.x, Dt = true, Math.abs(rn.t - rn.x) < 4e-3 && Math.abs(rn.v) < 0.015 && (rn = null, Qt = false, mt = 0, Dt = false)), Vn += ((O.current ? 1 : 0) - Vn) * Rn(0.12);
       const Mt = xne, Lt = Vne;
-      for (let _t = 0; _t < 2; _t++) {
+      // A pose change replaces ce. Once the spring is within a thousandth
+      // of an SVG unit, the two-decimal path is identical to the target.
+      const blend = Pt > 0.999999 ? 1 : Pt;
+      const eyesChanged = previousEyes !== ce || previousBlend !== blend;
+      previousEyes = ce;
+      previousBlend = blend;
+      if (eyesChanged) for (let _t = 0; _t < 2; _t++) {
         const gn = ae[_t], Gn = ce[_t], Ti = Mt[_t];
         let Ui = 0, Si = 0;
         for (let Ea = 0; Ea < gn.length; Ea++) {
-          const Ca = gn[Ea][0] + (Gn[Ea][0] - gn[Ea][0]) * Pt, Wo = gn[Ea][1] + (Gn[Ea][1] - gn[Ea][1]) * Pt;
+          const Ca = gn[Ea][0] + (Gn[Ea][0] - gn[Ea][0]) * blend, Wo = gn[Ea][1] + (Gn[Ea][1] - gn[Ea][1]) * blend;
           Ti[Ea][0] = Ca, Ti[Ea][1] = Wo, Ui += Ca, Si += Wo;
         }
         Lt[_t][0] = Ui / gn.length, Lt[_t][1] = Si / gn.length;
@@ -1203,8 +1211,10 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
           Ui = Math.max(Ui * Fr, 0.04);
         }
         const Si = Mt[_t];
-        const xme = KJt(Si);
-        xme !== pne[_t] && (gn.setAttribute("d", xme), pne[_t] = xme);
+        if (eyesChanged) {
+          const xme = KJt(Si);
+          xme !== pne[_t] && (gn.setAttribute("d", xme), pne[_t] = xme);
+        }
         const Ea = Gn + (_t === 0 ? sX : 0);
         let Ca = Re + $i.x, Wo = (Ea - Re) * $i.sx, _c = 1, vre = 1, km = 1, Ree = 0, Fee = 0, zee = 1, bre = true, Tre = 1, Sre = zn(Re + $i.y + (Ti - Re) * $i.sy, gl + 2, i1 - 2);
         const $me = dn !== null || Go;
@@ -1334,7 +1344,7 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
         gn.style.display = "", gn.setAttribute("cx", (Re + Ti * Math.sin(Gn)).toFixed(1)), gn.setAttribute("cy", (Re - Ti * 0.38 * Math.cos(Gn) - 8).toFixed(1)), gn.setAttribute("r", (7.5 * Si * Dee).toFixed(2)), gn.setAttribute("opacity", ((0.3 + 0.7 * Si) * Dee).toFixed(3));
       }
     }, tn = (ze) => {
-      const Pt = Math.min((ze - _n) / 1e3, 0.1);
+      const Pt = Math.max(0, Math.min((ze - _n) / 1e3, 0.1));
       _n = ze, bs = Pt;
       const mt = A_t[X.current] ?? null;
       mt !== st && (st = mt, ht = ze, Ue = false);
@@ -1347,28 +1357,40 @@ const $_t = S.forwardRef(function({ state: e = "idle", id: t, shape: s = "blob",
       mt && mt !== Ve && (Ve && Le.x > 0.02 ? (De = Ve, Me.x = 0, Me.v = 0, Me.t = 1, Q && (Me.x = 1)) : (De = null, Me.x = 1, Me.v = 0, Me.t = 1), Ve = mt, et = ze), !mt && Le.x < 4e-3 && (Ve = null, De = null), Me.x > 0.996 && (De = null), Dt !== Be && (Dt && !Q && (at = Math.random() < 0.5 ? 1 : -1), Lt(), Be = Dt), Q ? (en(g1e[X.current][0]), fe.t = 0, ke.t = 0, be.t = 0, Ne.t = 1, Ae.t = 1, oe.t = 1) : Gr(ze), O.current && (oe.t = Math.max(oe.t, 1.32), Ae.t = Math.max(Ae.t, 1.18));
       const yn = S_t(Pt), an = Pt / yn;
       for (let Zt = 0; Zt < yn; Zt++) xl(xe, nn, 1, an), rn && xl(rn, 6.2, 1, an), xl(fe, 5, 0.9, an), xl(ke, 3.5, 1, an), xl(be, 4, 1, an), xl(Ne, 10, 0.8, an), xl(Ae, 26, 1, an), xl(oe, 9, 0.85, an), xl(Sn, 9, 0.55, an), xl(vn, 6, 1, an), xl(ve, 13, 1, an), xl(ge, 13, 1, an), xl(Le, 14, 1, an), xl(Me, 11, 1, an), xl(Je, 10, 1, an), xl(rt, 14, 1, an);
-      Q && (Me.x = 1, rt.x = rt.t, Le.x = Le.t), mn(ze), Sr(ze);
+      // Local static mode draws a complete expression on its only frame.
+      if (Q) {
+        Me.x = xe.x = 1;
+        rt.x = rt.t;
+        Le.x = Le.t;
+        Sn.x = X.current === "notifying" ? 1 : 0;
+        mn(ze);
+        return;
+      }
+      mn(ze), Sr(ze);
       const Et = X.current === "humming", En = X.current === "loading";
       if (vn.t = Et ? 1 : 0, (Et || En) && !Q) {
         const Zt = (ze - se.current) / 1e3, dn = En ? 3 : 1.6, on = Zt < 0.5 ? 7 * K2(Zt / 0.5) : Zt < 1.3 ? 7 + (dn - 7) * K2((Zt - 0.5) / 0.8) : dn + 0.3 * Math.sin(Zt * 0.5);
         Ft += on * Pt;
       }
-      if (rn ? ws = rn.x : Vs !== null ? ws = Vs : (Et || En) && (ws = Ft), Hn.update(ze, Pt, { spinAngle: ws, sizeScale: Hs, wideStyle: ys?.kind === "spinWild" || Qt || Et, sustainBelts: Et || En }), W.current && !ys && !rn && vr < 0 && !Hn.hasLife() && Math.abs(Le.x - Le.t) < 1e-3 && Math.abs(rt.t - rt.x) < 0.01 && Me.x > 0.996) {
-        for (const Zt of [fe, ke, be, ve, ge]) Zt.x = 0, Zt.v = 0, Zt.t = 0;
-        for (const Zt of [Ne, Ae, oe]) Zt.x = 1, Zt.v = 0, Zt.t = 1;
-        lt = [], de = -1e9, ae = [u3[0][0], u3[0][1]], ce = ae, Se = 0, xe.x = 1, xe.v = 0, xe.t = 1, mn(0), ss = 0;
-        return;
-      }
-      ss = requestAnimationFrame(tn);
+      rn ? ws = rn.x : Vs !== null ? ws = Vs : (Et || En) && (ws = Ft), Hn.update(ze, Pt, { spinAngle: ws, sizeScale: Hs, wideStyle: ys?.kind === "spinWild" || Qt || Et, sustainBelts: Et || En });
     };
-    return B.current = { spin: (ze = 1) => pn(ze), bounce: () => ai(), burst: () => {
+    B.current = { spin: (ze = 1) => pn(ze), bounce: () => ai(), burst: () => {
       W.current || Hn.burst(22, 1.1, 0.3);
-    } }, H.current = () => {
-      ss === 0 && (_n = performance.now(), ss = requestAnimationFrame(tn));
-    }, ss = requestAnimationFrame(tn), () => {
-      cancelAnimationFrame(ss), Hn.clear();
-    };
-  }, []);
+    } };
+    H.current = tn;
+    return () => Hn.clear();
+  }, [still]);
+  // Local scheduling patch. Unsubscribe immediately, including while a
+  // sustained particle effect is active. The next visible frame uses real time.
+  S.useEffect(() => {
+    if (still) {
+      // Recap exports include faces outside the scroll viewport.
+      H.current(performance.now());
+      return;
+    }
+    if (d) return;
+    return animateFace(H.current);
+  }, [d, still]);
   const le = Jo[s];
   return p.jsxs("svg", { ref: E, id: t, className: i, style: { ...C_t, overflow: "visible", ...r ? { width: r, height: r } : {}, ...m.scale !== 1 ? { transform: `scale(${m.scale})`, transformOrigin: "50% 50%" } : {} }, "data-state": e, viewBox: ent, xmlns: "http://www.w3.org/2000/svg", children: [p.jsxs("defs", { children: [p.jsx("clipPath", { id: N, children: p.jsx("path", { ref: Y, d: le.path }) }), b && (() => {
     const Q = (b.angle ?? 90) % 360 * Math.PI / 180, ae = Math.cos(Q) / 2, ce = Math.sin(Q) / 2;

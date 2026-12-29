@@ -85,6 +85,52 @@ it("reuses unchanged sessions but refreshes changed files and metadata", () => {
   state.prepare("UPDATE threads SET archived = 1 WHERE id = ?").run("a1");
   expect(codexDesktopSessions().some(event => (event.meta as any).threadId === "a1")).toBe(false);
 });
+
+it("ignores stale rollouts and log churn until a thread is recent again", () => {
+  const { add, state, record, log } = fixture();
+  const path = add("a1");
+  expect(codexDesktopSessions()).toHaveLength(1);
+  state.prepare("UPDATE threads SET updated_at_ms = ?").run(Date.now() - 11 * 60_000);
+  const idle = codexSourceSignature();
+  expect(codexDesktopSessions()).toEqual([]);
+  appendFileSync(path, record({ type: "task_started", turn_id: "a2" }));
+  log("a1", "post sampling token usage turn_id=a2 needs_follow_up=false");
+  expect(codexSourceSignature()).toBe(idle);
+  state.prepare("UPDATE threads SET updated_at_ms = ?").run(Date.now());
+  expect(codexSourceSignature()).not.toBe(idle);
+  expect(codexDesktopSessions()).toMatchObject([{ status: "complete", meta: { turnId: "a2" } }]);
+});
+
+it("updates cached display metadata when only the session index changes", () => {
+  const { add, state } = fixture();
+  add("a1");
+  state.exec("UPDATE threads SET title = ''");
+  const index = join(directory, "session_index.jsonl");
+  writeFileSync(index, JSON.stringify({ id: "a1", thread_name: "Original" }) + "\n");
+  expect(codexDesktopSessions()[0].meta).toMatchObject({ sessionTitle: "Original" });
+  appendFileSync(index, JSON.stringify({ id: "a1", thread_name: "Renamed" }) + "\n");
+  expect(codexDesktopSessions()[0].meta).toMatchObject({ sessionTitle: "Renamed" });
+});
+
+it("decodes large appends across UTF-8 boundaries and accepts a final record without a newline", () => {
+  const { add, record } = fixture();
+  const path = add("a1");
+  expect(codexDesktopSessions()).toHaveLength(1);
+  const item = record({
+    type: "item_completed", turn_id: "a1",
+    item: { type: "FileChange", changes: [{ diff: "DIFF", path: "src/🌱.ts" }] },
+  });
+  // Place the first byte of the filename's emoji at the end of the third
+  // chunk, after two chunks without a line break.
+  const padding = 3 * 256 * 1024 - 1 - item.indexOf("🌱") + "DIFF".length;
+  appendFileSync(path, item.replace("DIFF", "a".repeat(padding)));
+  const end = record({ type: "task_complete", turn_id: "a1" }).trimEnd();
+  appendFileSync(path, end.slice(0, -1));
+  expect(codexDesktopSessions().at(-1)).toMatchObject({ status: "editing", files: ["src/🌱.ts"] });
+  appendFileSync(path, end.slice(-1));
+  expect(codexDesktopSessions().at(-1)).toMatchObject({ status: "complete", files: ["src/🌱.ts"] });
+});
+
 it("reads appended lifecycle evidence and survives a log reset and checkpoint", () => {
   const { add, logs, log } = fixture();
   add("a1"); add("b2");
@@ -125,4 +171,17 @@ it("publishes worker snapshots only when content changes and detects completion"
     await vi.waitFor(() => expect(messages.some(message => message.events?.some((event: any) => event.status === "complete"))).toBe(true));
     expect(messages.every(message => message.type !== "error")).toBe(true);
   } finally { await worker.terminate(); }
+});
+
+it("distinguishes a missing database from a failed read and recovers the last session", () => {
+  const { add, state } = fixture();
+  add("a1");
+  const events = codexDesktopSessions();
+  expect(events).toHaveLength(1);
+  state.exec("ALTER TABLE threads RENAME TO awaiting_migration");
+  expect(codexDesktopSessions).toThrow(/threads/);
+  state.exec("ALTER TABLE awaiting_migration RENAME TO threads");
+  expect(codexDesktopSessions()).toEqual(events);
+  vi.stubEnv("CODEX_HOME", join(directory, "missing"));
+  expect(codexDesktopSessions()).toEqual([]);
 });

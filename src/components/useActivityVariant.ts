@@ -28,5 +28,5 @@ export function useActivityVariant(base: AnimatedFaceState, personality: number,
     return () => window.clearTimeout(timer);
   }, [base, personality, step, enabled, paused]);
 
-  return enabled ? activityVariant(base, personality, step) : base;
+  return { requestedState: enabled ? activityVariant(base, personality, step) : base, reducedMotion };
 }

@@ -18,9 +18,10 @@ function parseJson(value: string): JsonObject {
   }
 }
 
-export function splitCompleteJsonLines(value: string) {
+export function splitCompleteJsonLines(value: string, atEnd = true) {
   const lines = value.split("\n");
   const trailing = lines.pop() ?? "";
+  if (!atEnd) return { lines, remainder: trailing };
   if (!trailing.trim()) return { lines, remainder: "" };
   try {
     JSON.parse(trailing);
@@ -55,6 +56,13 @@ function filePath(value: unknown) {
   } catch {
     return "";
   }
+}
+
+// Only the target is displayed. Keeping raw tool inputs or file diffs in the
+// recent-item window can retain megabytes of unrelated data per turn.
+function toolTarget(value: unknown) {
+  const args = object(value);
+  return text(args.path, text(args.workdir, text(args.target)));
 }
 
 function decodedString(source: string, key: string) {
@@ -95,7 +103,7 @@ export function normalizeCodexToolCall(value: unknown) {
   if (tool === "web__run") {
     return { itemType: "webSearch", item: { query: "Searching official sources" } };
   }
-  return { itemType: "dynamicToolCall", item: { tool, arguments: {}, status } };
+  return { itemType: "dynamicToolCall", item: { tool, target: "", status } };
 }
 
 export function normalizeCodexRolloutItem(value: unknown) {
@@ -105,12 +113,16 @@ export function normalizeCodexRolloutItem(value: unknown) {
   if (itemType === "reasoning") return { itemType, item: { summary: item.summary_text ?? item.summary ?? [] } };
   if (itemType === "agentMessage") return { itemType, item: { text: text(item.text) || itemTextContent(item.content) } };
   if (itemType === "commandExecution") return { itemType, item: { command: commandText(item.command), status: text(item.status), cwd: filePath(item.cwd) } };
-  if (itemType === "fileChange") return { itemType, item: { changes: item.changes ?? [], status: item.status } };
+  if (itemType === "fileChange") {
+    const changes = Array.isArray(item.changes)
+      ? item.changes.map((change) => ({ path: text(object(change).path) })) : [];
+    return { itemType, item: { changes, status: item.status } };
+  }
   if (itemType === "mcpToolCall" || itemType === "dynamicToolCall") {
     return { itemType, item: {
       tool: text(item.tool, text(item.name)),
       namespace: text(item.namespace, text(item.server)),
-      arguments: item.arguments ?? item.input ?? {},
+      target: toolTarget(item.arguments ?? item.input),
       status: item.status,
     } };
   }
@@ -121,7 +133,7 @@ export function normalizeCodexRolloutItem(value: unknown) {
   if (itemType === "extension") {
     return { itemType: "dynamicToolCall", item: {
       tool: text(item.name, text(item.extension_name, "extension")),
-      arguments: item.arguments ?? item.input ?? {},
+      target: toolTarget(item.arguments ?? item.input),
       status: item.status,
     } };
   }

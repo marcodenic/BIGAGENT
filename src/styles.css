@@ -46,7 +46,7 @@ button, select { color: inherit; background: none; border: 0; font: inherit; let
   container: workstream / size;
   padding: clamp(18px, 2.3vh, 34px) 0;
   border-bottom: 1px solid #292b27;
-  animation: row-arrive .3s ease both;
+  animation: row-arrive .3s ease backwards;
 }
 
 .workstream:last-child { border-bottom: 0; }
@@ -166,6 +166,8 @@ button, select { color: inherit; background: none; border: 0; font: inherit; let
 .animated-face { overflow: visible; }
 .official-grok-face { display: block; aspect-ratio: 1; animation: none; opacity: 1; }
 .official-grok-renderer { display: block; width: 100%; height: 100%; overflow: visible; }
+/* Keep redraws on the small moving SVG, separate from the static board. */
+.official-grok-renderer.is-animating { will-change: transform; }
 .needs-attention .matrix-face { animation: matrix-attention 1.4s ease-in-out infinite; }
 .needs-attention .official-grok-face { animation: none; filter: none; }
 .status-error .matrix-light.level-2 { fill: #dfb0aa; }

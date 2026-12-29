@@ -86,6 +86,10 @@ export class TelemetryHub {
     return Object.fromEntries([...this.recentBySource].map(([source, events]) => [source, [...events]]));
   }
 
+  eventsForSources(sources: string[]) {
+    return sources.flatMap(source => this.recentBySource.get(source) ?? []);
+  }
+
   health() {
     return [...this.sources.values()].sort((left, right) => left.id.localeCompare(right.id));
   }

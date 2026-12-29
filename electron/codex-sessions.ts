@@ -1,5 +1,5 @@
 import { commandActivity } from "./command-activity";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, type BigIntStats } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -58,6 +58,7 @@ type CompletedTurnRow = { thread_id: string; ts: number; feedback_log_body: stri
 
 const liveRollouts = new Map<string, LiveRolloutState>();
 const INITIAL_ROLLOUT_TAIL_BYTES = 8 * 1024 * 1024;
+const ROLLOUT_BUFFER_BYTES = 256 * 1024;
 const MAX_LIVE_ITEMS = 80;
 
 function queryOne<T>(database: DatabaseSync, sql: string, ...params: SQLInputValue[]) {
@@ -151,49 +152,56 @@ function completeLiveCall(state: LiveRolloutState, callId: string, timestamp: nu
 function updateLiveRollout(path: string) {
   let metadata;
   try {
-    metadata = statSync(path);
+    metadata = statSync(path, { bigint: true });
   } catch {
     liveRollouts.delete(path);
     return null;
   }
 
   let state = liveRollouts.get(path);
-  const fileIdentity = `${metadata.dev}:${metadata.ino}:${metadata.birthtimeMs}`;
-  const stamp = sourceStamp(path);
-  if (!state || state.fileIdentity !== fileIdentity || metadata.size < state.offset || (metadata.size === state.offset && state.stamp !== stamp)) {
-    const start = Math.max(0, metadata.size - INITIAL_ROLLOUT_TAIL_BYTES);
+  const fileIdentity = `${metadata.dev}:${metadata.ino}:${metadata.birthtimeNs}`;
+  const stamp = fileStamp(metadata);
+  const size = Number(metadata.size);
+  if (!state || state.fileIdentity !== fileIdentity || size < state.offset || (size === state.offset && state.stamp !== stamp)) {
+    const start = Math.max(0, size - INITIAL_ROLLOUT_TAIL_BYTES);
     state = emptyLiveRollout(start);
     state.fileIdentity = fileIdentity;
     liveRollouts.set(path, state);
   }
   state.stamp = stamp;
-  if (metadata.size === state.offset) return state;
+  if (size === state.offset) return state;
 
   const descriptor = openSync(path, "r");
-  let chunk = "";
   try {
-    const length = metadata.size - state.offset;
-    const buffer = Buffer.alloc(length);
-    const count = readSync(descriptor, buffer, 0, length, state.offset);
-    chunk = state.decoder.write(buffer.subarray(0, count));
-    state.offset += count;
+    // Decode one batch at a time. A burst of appends can exceed even the
+    // initial tail limit, and needn't coexist as a buffer and a JSONL string.
+    const buffer = Buffer.allocUnsafe(Math.min(size - state.offset, ROLLOUT_BUFFER_BYTES));
+    while (state.offset < size) {
+      const count = readSync(descriptor, buffer, 0, Math.min(buffer.length, size - state.offset), state.offset);
+      if (!count) break;
+      state.offset += count;
+      consumeRolloutChunk(state, state.decoder.write(buffer.subarray(0, count)), state.offset === size);
+    }
   } finally {
     closeSync(descriptor);
   }
+  return state;
+}
 
-  let source = state.remainder + chunk;
+function consumeRolloutChunk(state: LiveRolloutState, chunk: string, atEnd: boolean) {
   if (state.discardInitialLine) {
-    const firstBreak = source.indexOf("\n");
-    if (firstBreak < 0) {
-      state.remainder = "";
-      return state;
-    }
-    source = source.slice(firstBreak + 1);
+    const firstBreak = chunk.indexOf("\n");
+    if (firstBreak < 0) return;
+    chunk = chunk.slice(firstBreak + 1);
     state.discardInitialLine = false;
   }
-  const framed = splitCompleteJsonLines(source);
-  const lines = framed.lines;
-  state.remainder = framed.remainder;
+  // Join a long line only once, when its newline or EOF arrives.
+  if (!atEnd && !chunk.includes("\n")) {
+    state.remainder += chunk;
+    return;
+  }
+  const { lines, remainder } = splitCompleteJsonLines(state.remainder + chunk, atEnd);
+  state.remainder = remainder;
 
   for (const line of lines) {
     const entry = parseJson(line);
@@ -252,7 +260,6 @@ function updateLiveRollout(path: string) {
       if (!reconcileCompletedRolloutItem(state.items, normalized, timestamp)) pushLiveItem(state, normalized, timestamp);
     }
   }
-  return state;
 }
 
 function codexHome() {
@@ -315,15 +322,15 @@ type LifecycleCache = {
 let lifecycleCache: LifecycleCache | undefined;
 function lifecycleTimes() {
   const path = logsDatabasePath();
-  let identity: string;
+  let stat;
   try {
-    const stat = statSync(path, { bigint: true });
-    identity = `${path}:${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+    stat = statSync(path, { bigint: true });
   } catch {
     lifecycleCache = undefined;
     return { exits: new Map<string, number>(), completions: new Map<string, number>() };
   }
-  const stamp = `${sourceStamp(path)}:${sourceStamp(`${path}-wal`)}`;
+  const identity = `${path}:${stat.dev}:${stat.ino}:${stat.birthtimeNs}`;
+  const stamp = `${fileStamp(stat)}:${sourceStamp(`${path}-wal`)}`;
   if (lifecycleCache?.identity === identity && lifecycleCache.stamp === stamp) return lifecycleCache;
   const database = openReadOnly(path);
   try {
@@ -383,31 +390,45 @@ function tryOpenReadOnly(path: string) {
   }
 }
 
+function fileStamp(metadata: BigIntStats) {
+  return `${metadata.dev}:${metadata.ino}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`;
+}
+
 function sourceStamp(path: string) {
   try {
-    const metadata = statSync(path, { bigint: true });
-    return `${metadata.dev}:${metadata.ino}:${metadata.size}:${metadata.mtimeNs}:${metadata.ctimeNs}`;
+    const metadata = statSync(path, { bigint: true, throwIfNoEntry: false });
+    return metadata ? fileStamp(metadata) : "0:0";
   } catch {
     return "0:0";
   }
 }
 
 export function codexSourceSignature() {
-  const state = stateDatabasePath();
+  const { stamp, threads } = activeRollouts();
+  if (!threads.length) return stamp;
   const logs = logsDatabasePath();
-  const rolloutPaths = recentRolloutThreads().map((thread) => thread.rollout_path);
-  return [state, `${state}-wal`, logs, `${logs}-wal`, join(codexHome(), "session_index.jsonl"), ...rolloutPaths]
-    .map(sourceStamp)
-    .join("|");
+  const sources = [logs, `${logs}-wal`, join(codexHome(), "session_index.jsonl"), ...threads.map(thread => thread.rollout_path)];
+  return [stamp, ...sources.map(sourceStamp)].join("|");
+}
+
+// Only the state DB can make a thread eligible again after the ten-minute
+// cutoff. Avoid polling old rollouts and unrelated log writes while idle.
+function activeRollouts() {
+  const path = stateDatabasePath();
+  // A missing database means no local feed. Other read errors must reach the
+  // worker so the last good snapshot isn't replaced with an empty one.
+  const state = statSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!state) return { stamp: `${path}:missing`, threads: [] };
+  const stamp = `${path}:${fileStamp(state)}:${sourceStamp(`${path}-wal`)}`;
+  const cutoff = Date.now() - 10 * 60_000;
+  const threads = recentRolloutThreads(stamp).filter(thread => thread.updated_at_ms >= cutoff);
+  return { stamp, threads };
 }
 
 let recentThreadsCache: { key: string; rows: StateThreadRow[] } | undefined;
-function recentRolloutThreads() {
-  const path = stateDatabasePath();
-  const key = `${path}:${sourceStamp(path)}:${sourceStamp(`${path}-wal`)}`;
+function recentRolloutThreads(key: string) {
   if (recentThreadsCache?.key === key) return recentThreadsCache.rows;
-  const database = tryOpenReadOnly(stateDatabasePath());
-  if (!database) return [];
+  const database = openReadOnly(stateDatabasePath());
   try {
     const hasAgentPath = queryAll<{ name: string }>(database, "PRAGMA table_info(threads)").some(column => column.name === "agent_path");
     const rows = queryAll<StateThreadRow>(database, `
@@ -421,8 +442,6 @@ function recentRolloutThreads() {
     `);
     recentThreadsCache = { key, rows };
     return rows;
-  } catch {
-    return [];
   } finally {
     database.close();
   }
@@ -432,7 +451,7 @@ let namesCache: { key: string; names: Map<string, string> } | undefined;
 function threadNames() {
   const path = join(codexHome(), "session_index.jsonl");
   const key = `${path}:${sourceStamp(path)}`;
-  if (namesCache?.key === key) return namesCache.names;
+  if (namesCache?.key === key) return namesCache;
   const names = new Map<string, string>();
   try {
     for (const line of readFileSync(path, "utf8").split("\n")) {
@@ -446,7 +465,7 @@ function threadNames() {
     // Codex may not have written its optional session index yet.
   }
   namesCache = { key, names };
-  return names;
+  return namesCache;
 }
 
 function compactToolName(command: string) {
@@ -497,20 +516,19 @@ function threadDisplayMeta(
 }
 
 function liveRecordHasContent(record: LiveRolloutItem) {
+  if (record.item_type === "agentMessage") return Boolean(text(parseJson(record.item_json).text).trim());
+  if (record.item_type === "userMessage" || record.item_type === "contextCompaction") return false;
+  if (record.item_type !== "commandExecution") return true;
   const item = parseJson(record.item_json);
   // BIG AGENT must never represent its own Electron dev/preview launcher as
   // an observed coding agent. Those commands intentionally stay alive and
   // otherwise become a permanent false workstream.
   const command = text(item.command);
   const cwd = text(item.cwd).replace(/\/$/, "");
-  if (record.item_type === "commandExecution"
-    && cwd.endsWith("/BIGAGENT")
+  if (cwd.endsWith("/BIGAGENT")
     && /\bpnpm\s+(?:dev|start|preview)\b|electron-vite|node_modules\/electron|electron\/dist\/electron/.test(command)) {
     return false;
   }
-  if (record.item_type === "reasoning") return true;
-  if (record.item_type === "agentMessage") return Boolean(text(item.text).trim());
-  if (record.item_type === "userMessage" || record.item_type === "contextCompaction") return false;
   return true;
 }
 
@@ -524,23 +542,6 @@ function selectedLiveRecords(state: LiveRolloutState) {
   const plan = [...useful].reverse().find((candidate) => /plan|todo/i.test(candidate.item_type));
   if (plan && !selected.includes(plan)) selected.push(plan);
   return selected.sort((left, right) => left.updated_at_ordinal - right.updated_at_ordinal);
-}
-
-function liveFallbackDetail(state: LiveRolloutState) {
-  for (const record of [...state.items].reverse()) {
-    const item = parseJson(record.item_json);
-    if (record.item_type === "agentMessage" && text(item.text)) return text(item.text);
-    if (record.item_type === "commandExecution" && text(item.command)) return text(item.command);
-    if (record.item_type === "fileChange") {
-      const first = Array.isArray(item.changes) ? object(item.changes[0]) : {};
-      if (text(first.path)) return `Updated ${text(first.path)}`;
-    }
-    if (record.item_type === "mcpToolCall" || record.item_type === "dynamicToolCall") {
-      const tool = text(item.tool);
-      if (tool) return `Used ${(tool.split("__").pop() || tool).replaceAll("_", " ")}`;
-    }
-  }
-  return undefined;
 }
 
 function liveLastMessage(state: LiveRolloutState) {
@@ -558,7 +559,6 @@ function recordEvent(
   display: ThreadDisplayMeta,
   startedAt: number,
   completedAt: number | null,
-  fallbackDetail?: string,
   lastMessage?: string,
   observedAt = startedAt,
 ) {
@@ -645,8 +645,7 @@ function recordEvent(
       label = "USING TOOL";
       detail = `Using ${tool.replaceAll("_", " ")}`;
     }
-    const args = object(item.arguments);
-    target = text(args.path, text(args.workdir, text(args.target))) || undefined;
+    target = text(item.target) || undefined;
   } else if (itemType === "imageGeneration") {
     status = "working";
     phase = "executing";
@@ -740,21 +739,22 @@ export function codexDesktopSnapshot() {
 }
 
 const threadEvents = new Map<string, { key: string; events: JsonObject[] }>();
-const displayMetadata = new Map<string, { key: string; display: ThreadDisplayMeta }>();
+const displayMetadata = new Map<string, { thread: StateThreadRow; namesKey: string; display: ThreadDisplayMeta }>();
 export function codexDesktopSessions() {
-  if (!existsSync(stateDatabasePath())) return [];
-  const stateDatabase = openReadOnly(stateDatabasePath());
+  const { threads: rolloutThreads } = activeRollouts();
+  const currentPaths = new Set(rolloutThreads.map(thread => thread.rollout_path));
+  for (const path of liveRollouts.keys()) if (!currentPaths.has(path)) liveRollouts.delete(path);
+  for (const path of threadEvents.keys()) if (!currentPaths.has(path)) threadEvents.delete(path);
+  for (const path of displayMetadata.keys()) if (!currentPaths.has(path)) displayMetadata.delete(path);
+  if (!rolloutThreads.length) {
+    lifecycleCache = undefined;
+    namesCache = undefined;
+    return [];
+  }
+  let stateDatabase: DatabaseSync | undefined;
   try {
-    const recentCutoffMs = Date.now() - 10 * 60_000;
     const { exits: loopExitTimes, completions: turnCompletionTimes } = lifecycleTimes();
-    const names = threadNames();
-    const rolloutThreads = recentRolloutThreads().filter(thread => thread.updated_at_ms >= recentCutoffMs);
-    const stateStamp = `${sourceStamp(stateDatabasePath())}:${sourceStamp(`${stateDatabasePath()}-wal`)}`;
-    const namesStamp = sourceStamp(join(codexHome(), "session_index.jsonl"));
-    const currentPaths = new Set(rolloutThreads.map(thread => thread.rollout_path));
-    for (const path of liveRollouts.keys()) if (!currentPaths.has(path)) liveRollouts.delete(path);
-    for (const path of threadEvents.keys()) if (!currentPaths.has(path)) threadEvents.delete(path);
-    for (const path of displayMetadata.keys()) if (!currentPaths.has(path)) displayMetadata.delete(path);
+    const { names, key: namesKey } = threadNames();
     const events: JsonObject[] = [];
     for (const thread of rolloutThreads) {
       const live = updateLiveRollout(thread.rollout_path);
@@ -768,16 +768,19 @@ export function codexDesktopSessions() {
           turnCompletionTimes.get(`${thread.id}:${live.turnId}`) ?? 0,
         ) || undefined,
       );
-      const metadataKey = JSON.stringify([thread, stateStamp, namesStamp]);
-      const previousDisplay = displayMetadata.get(thread.rollout_path);
-      const display = previousDisplay?.key === metadataKey
-        ? previousDisplay.display : threadDisplayMeta(stateDatabase, names, thread);
-      displayMetadata.set(thread.rollout_path, { key: metadataKey, display });
+      // The row and name caches return new objects when their source stamps
+      // change. Log-only refreshes need no state DB connection or queries.
+      let metadata = displayMetadata.get(thread.rollout_path);
+      if (metadata?.thread !== thread || metadata.namesKey !== namesKey) {
+        stateDatabase ??= openReadOnly(stateDatabasePath());
+        metadata = { thread, namesKey, display: threadDisplayMeta(stateDatabase, names, thread) };
+        displayMetadata.set(thread.rollout_path, metadata);
+      }
+      const { display } = metadata;
       const key = JSON.stringify([thread.id, live.offset, live.stamp, display, lifecycle]);
       const cached = threadEvents.get(thread.rollout_path);
       if (cached?.key === key) { events.push(...cached.events); continue; }
       const records = selectedLiveRecords(live);
-      const fallbackDetail = liveFallbackDetail(live);
       const lastMessage = liveLastMessage(live);
       const liveEvents = records.length ? records.map((record, index) => recordEvent(
           thread.id,
@@ -789,7 +792,6 @@ export function codexDesktopSessions() {
           display,
           live.startedAt,
           lifecycle.completedAt,
-          fallbackDetail,
           lastMessage,
           record.timestamp,
         )) : [recordEvent(
@@ -802,7 +804,6 @@ export function codexDesktopSessions() {
           display,
           live.startedAt,
           lifecycle.completedAt,
-          fallbackDetail,
           lastMessage,
         )];
       threadEvents.set(thread.rollout_path, { key, events: liveEvents });
@@ -810,6 +811,6 @@ export function codexDesktopSessions() {
     }
     return events;
   } finally {
-    stateDatabase.close();
+    stateDatabase?.close();
   }
 }

@@ -53,6 +53,56 @@ type ProviderHarness = {
   disconnect(): void;
 };
 
+it("replays the current turn but keeps only thread metadata for later notifications", async () => {
+  const hub = new TelemetryHub();
+  const provider = new CodexAppServerProvider(hub, () => {});
+  const harness = provider as unknown as ProviderHarness;
+  harness.connected = true;
+  vi.spyOn(harness, "refreshDesktopState").mockResolvedValue();
+  vi.spyOn(harness, "request").mockImplementation(async (method, params) => {
+    if (method === "thread/loaded/list") return { data: ["busy", "idle"] };
+    const busy = params.threadId === "busy";
+    return {
+      model: "test-model",
+      thread: {
+        id: params.threadId, cwd: "/work/project", status: { type: busy ? "active" : "idle" },
+        turns: [
+          { id: "past", status: "completed", items: [{ type: "agentMessage", text: "Past message." }] },
+          ...(busy ? [{ id: "current", status: "inProgress", items: [{ type: "agentMessage", text: "Current message." }] }] : []),
+        ],
+      },
+    };
+  });
+  await harness.reconcileLoadedThreads();
+  for (const id of ["busy", "idle"]) {
+    expect(harness.threads.get(id)).toMatchObject({ id, cwd: "/work/project", model: "test-model" });
+    expect(harness.threads.get(id)).not.toHaveProperty("turns");
+  }
+  const events = hub.eventsBySource()["codex-app-server"];
+  expect(events.find(event => event.detail === "Current message.")).toMatchObject({
+    meta: { turnId: "current", model: "test-model" },
+  });
+  expect(events.some(event => event.detail === "Past message.")).toBe(false);
+  harness.observe({ method: "thread/started", params: { thread: { id: "idle", turns: [{ id: "past" }] } } });
+  expect(harness.threads.get("idle")).not.toHaveProperty("turns");
+  provider.stop();
+});
+
+it("skips health updates for streamed fragments and still publishes the final message", () => {
+  const hub = new TelemetryHub();
+  const onHealth = vi.fn();
+  const provider = new CodexAppServerProvider(hub, onHealth);
+  const harness = provider as unknown as ProviderHarness;
+  for (const method of ["item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/commandExecution/outputDelta"]) {
+    harness.observe({ method, params: { threadId: "root", delta: "fragment" } });
+  }
+  expect(onHealth).not.toHaveBeenCalled();
+  harness.observe({ method: "item/completed", params: { threadId: "root", item: { type: "agentMessage", text: "Final message." } } });
+  expect(onHealth).toHaveBeenCalledTimes(1);
+  expect(hub.eventsBySource()["codex-app-server"].map(event => event.detail)).toEqual(["Final message."]);
+  provider.stop();
+});
+
 it.each([["waitingOnUserInput", "waiting"], ["waitingOnApproval", "approval"]])("preserves %s when replaying a loaded turn", async (flag, expected) => {
   const hub = new TelemetryHub();
   const provider = new CodexAppServerProvider(hub, () => {});

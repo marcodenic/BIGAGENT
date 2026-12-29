@@ -333,7 +333,16 @@ export function projectWorkstreamPresentation(workstreams: Workstream[], now = D
   const liveAgents = agents.filter((agent) => activeStatuses.has(agent.state.status));
   const liveWorkstreams = workstreams.filter((workstream) => workstream.agents.some((agent) => activeStatuses.has(agent.state.status)));
   const completedAgents = agents.filter((agent) => agent.state.status === "complete");
+  // The board only changes with time when a terminal receipt expires. A
+  // finished parent may still be included as context for its active child.
+  let nextExpiry = Infinity;
+  for (const agent of agents) {
+    if (agent.state.status !== "complete" && agent.state.status !== "stopped") continue;
+    const expiresAt = (agent.state.endedAt ?? agent.updatedAt) + completedTtlMs + 1;
+    if (expiresAt > now) nextExpiry = Math.min(nextExpiry, expiresAt);
+  }
   return {
+    nextExpiry,
     activeAgents: liveAgents,
     liveAgents,
     liveWorkstreams,
