@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("bigAgentDesktop", Object.freeze({
   saveRecapImage: (bytes: Uint8Array) => ipcRenderer.invoke("big-agent:save-recap-image", bytes),
   imagePreview: (path: string) => ipcRenderer.invoke("big-agent:image-preview", path),
   setScreenAwake: (active: boolean) => ipcRenderer.invoke("big-agent:set-screen-awake", active),
+  setAlwaysOnTop: (pinned: boolean) => ipcRenderer.invoke("big-agent:set-always-on-top", pinned),
   toggleFullscreen: () => ipcRenderer.invoke("big-agent:toggle-fullscreen"),
   exitFullscreen: () => ipcRenderer.invoke("big-agent:exit-fullscreen"),
   onSessions: (listener: (payload: unknown) => void) => subscribe("big-agent:sessions", listener),

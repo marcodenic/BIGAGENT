@@ -209,6 +209,12 @@ function registerIpc() {
   });
   ipcMain.handle("big-agent:image-preview", (_event, path: string) => imagePreview(path));
   ipcMain.handle("big-agent:set-screen-awake", (_event, active: boolean) => idleDisplay?.setActive(Boolean(active)));
+  ipcMain.handle("big-agent:set-always-on-top", (event, pinned: boolean) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || window.isDestroyed() || typeof pinned !== "boolean") throw new Error("Cannot change window pin");
+    if (window.isAlwaysOnTop() !== pinned) window.setAlwaysOnTop(pinned);
+    return window.isAlwaysOnTop();
+  });
   ipcMain.handle("big-agent:toggle-fullscreen", (event) => {
     const window = windowForEvent(event);
     if (window) idleDisplay?.toggleFullscreen(window);
@@ -237,15 +243,12 @@ async function createWindow() {
     },
   });
 
-  mainWindow.on("maximize", () => mainWindow?.setAlwaysOnTop(true));
-  mainWindow.on("unmaximize", () => mainWindow?.setAlwaysOnTop(false));
   mainWindow.on("closed", () => { idleDisplay?.setActive(false); mainWindow = null; });
   mainWindow.webContents.on("render-process-gone", () => idleDisplay?.setActive(false));
   mainWindow.webContents.on("did-finish-load", () => send("big-agent:providers", providerSnapshot()));
   // Map the native surface before Chromium initializes its Vulkan compositor.
   // A hidden X11 window has no usable geometry for Vulkan surface creation.
   mainWindow.maximize();
-  mainWindow.setAlwaysOnTop(true);
 
   if (process.env.ELECTRON_RENDERER_URL) await mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   else await mainWindow.loadFile(join(__dirname, "../renderer/index.html"));

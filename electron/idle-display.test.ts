@@ -17,6 +17,26 @@ function setup() {
 }
 afterEach(() => vi.useRealTimers());
 describe("automatic idle display", () => {
+  it("keeps the screen awake and presents on idle without ever changing the window pin", async () => {
+    const { window, controller } = setup();
+    await Promise.resolve();
+    controller.setActive(true);
+    expect(mocks.start).toHaveBeenCalledWith("prevent-display-sleep");
+    expect(window.focus).not.toHaveBeenCalled();
+    mocks.idle = 300;
+    vi.advanceTimersByTime(2_000);
+    expect(window.focus).toHaveBeenCalledOnce();
+    expect(window.isFullScreen()).toBe(true);
+    mocks.idle = 0;
+    vi.advanceTimersByTime(1_000);
+    expect(window.isFullScreen()).toBe(false);
+    expect(mocks.stop).not.toHaveBeenCalled();
+    controller.setActive(false);
+    expect(mocks.stop).toHaveBeenCalledWith(7);
+    expect(window.setAlwaysOnTop).not.toHaveBeenCalled();
+    controller.stop();
+  });
+
   it("presents at the idle threshold and releases display sleep when work finishes", async () => {
     const { window, controller } = setup();
     await Promise.resolve();

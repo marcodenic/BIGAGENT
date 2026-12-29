@@ -1064,6 +1064,8 @@ button, select { color: inherit; background: none; border: 0; font: inherit; let
 .board-controls > button { min-width: 44px; }
 .board-controls > button:hover { background: #ffffff0c; color: #efeee9; }
 .board-controls .is-active, .has-attention .board-status { color: var(--active); }
+.window-pin[aria-pressed="false"] svg { transform: rotate(35deg); }
+.window-pin[aria-pressed="true"] svg { fill: currentColor; }
 .board-controls :focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 .board-status { position: relative; }
 .board-status.has-feed-error { color: var(--error); }

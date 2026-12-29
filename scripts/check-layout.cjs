@@ -7,11 +7,12 @@ app.disableHardwareAcceleration();
 app.on("window-all-closed", () => {});
 
 // Runs inside the built renderer, where container units and SVG layout resolve.
-async function measure(privacy) {
+async function measure(privacy, expectedHeight) {
   if (privacy) document.querySelector('[aria-label="Toggle privacy"]').click();
   const deadline = performance.now() + 3000;
-  while (!document.querySelector(".agent-stage") || Boolean(document.querySelector(".agent-preview")) === privacy) {
-    if (performance.now() > deadline) throw new Error("Timed out waiting for preview visibility");
+  // Electron can acknowledge setSize before Chromium has resized its viewport.
+  while (innerHeight !== expectedHeight || !document.querySelector(".agent-stage") || Boolean(document.querySelector(".agent-preview")) === privacy) {
+    if (performance.now() > deadline) throw new Error(`Timed out waiting for height ${expectedHeight} and preview visibility`);
     await new Promise(requestAnimationFrame);
   }
   await document.fonts.ready;
@@ -44,11 +45,11 @@ async function check(width, height, count) {
   });
   try {
     await win.loadFile(join(__dirname, "../out/renderer/index.html"), { query: { count: String(count) } });
-    const read = privacy => win.webContents.executeJavaScript(`(${measure})(${privacy})`);
+    const read = (privacy, expectedHeight = height) => win.webContents.executeJavaScript(`(${measure})(${privacy}, ${expectedHeight})`);
     const withPreview = await read(false);
     if (count === 1) {
       win.setSize(width, 520);
-      const [resized] = await read(false);
+      const [resized] = await read(false, 520);
       assert.ok(resized.font < withPreview[0].font && !resized.clipped, "refit on window resize");
       win.setSize(width, height);
     }
@@ -86,9 +87,42 @@ async function check(width, height, count) {
   }
 }
 
+async function checkWindowPin() {
+  const win = new BrowserWindow({
+    width: 420, height: 490, frame: false, show: false,
+    webPreferences: { offscreen: true, partition: "pin-test", preload: join(__dirname, "layout-preload.cjs") },
+  });
+  try {
+    const load = () => win.loadFile(join(__dirname, "../out/renderer/index.html"), { query: { count: "2" } });
+    const checkPin = (pressed, click = false) => win.webContents.executeJavaScript(`(async () => {
+      const deadline = performance.now() + 3000;
+      const pin = () => document.querySelector('[aria-label="Always on top"]');
+      if (${click}) pin().click();
+      while (!pin() || pin().disabled || pin().getAttribute("aria-pressed") !== "${pressed}") {
+        if (performance.now() > deadline) throw new Error("Window pin did not reach expected state ${pressed}");
+        await new Promise(requestAnimationFrame);
+      }
+      const dock = document.querySelector(".board-controls").getBoundingClientRect();
+      return dock.left >= 0 && dock.right <= innerWidth;
+    })()`);
+    await load();
+    assert.ok(await checkPin(false), "controls fit at minimum window width");
+    await checkPin(true, true);
+    await load();
+    await checkPin(true);
+    await checkPin(false, true);
+    await load();
+    await checkPin(false);
+    console.log("Passed window pin default, toggle and persistence");
+  } finally {
+    win.destroy();
+  }
+}
+
 app.whenReady().then(async () => {
   await check(1600, 1050, 2);
   await check(920, 520, 2);
   await check(720, 950, 1);
+  await checkWindowPin();
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });

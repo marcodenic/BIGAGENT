@@ -14,7 +14,7 @@ export class IdleDisplay {
   private settingsRevision = 0;
   private dismissed = false;
   private previousIdle = 0;
-  private saved: { window: BrowserWindow; fullscreen: boolean; top: boolean; minimized: boolean; visible: boolean } | null = null;
+  private saved: { window: BrowserWindow; fullscreen: boolean; minimized: boolean; visible: boolean } | null = null;
   private timer: NodeJS.Timeout;
   private settingsTimer: NodeJS.Timeout;
   constructor(private window: () => BrowserWindow | null) {
@@ -64,7 +64,6 @@ export class IdleDisplay {
     const saved = this.saved; this.saved = null;
     if (!saved || saved.window.isDestroyed()) return;
     saved.window.setFullScreen(saved.fullscreen);
-    saved.window.setAlwaysOnTop(saved.top);
     if (saved.minimized) saved.window.minimize();
     else if (!saved.visible) saved.window.hide();
   }
@@ -82,9 +81,11 @@ export class IdleDisplay {
       this.wakeId = null; this.restore(); return;
     }
     if (!this.saved && !this.dismissed && !returned && this.timeout !== null && idle >= this.timeout) {
-      this.saved = { window: window!, fullscreen: window!.isFullScreen(), top: window!.isAlwaysOnTop(), minimized: window!.isMinimized(), visible: window!.isVisible() };
+      // Present once on idle. Only the user's pin button controls stacking,
+      // including if they change their preference while in fullscreen.
+      this.saved = { window: window!, fullscreen: window!.isFullScreen(), minimized: window!.isMinimized(), visible: window!.isVisible() };
       if (window!.isMinimized()) window!.restore();
-      window!.show(); window!.setAlwaysOnTop(true); window!.setFullScreen(true); window!.focus();
+      window!.show(); window!.setFullScreen(true); window!.focus();
     }
   }
   stop() {

@@ -78,6 +78,8 @@ See [PRIVACY.md](PRIVACY.md) for the exact local files used by optional integrat
 
 `F` fullscreen · `Esc` exit fullscreen · `I` activity and status · `?` shortcuts. Open **Agent connections** to add, verify or remove provider integrations.
 
+BIG AGENT starts unpinned. Click the pin next to Fullscreen to toggle **Always on top**. A highlighted pin keeps the window above other apps. BIG AGENT remembers your choice across launches and window size changes.
+
 ## Develop
 
 Requires Node.js 24+ and the pnpm version declared in package.json.
@@ -99,7 +101,7 @@ Generic JSON events, JSONL streams, OpenTelemetry and ACP are also supported. St
 
 ## Automatic idle display
 
-While an agent is active, BIG AGENT keeps the display awake. Once system inactivity reaches the screen-off/screensaver timeout, it brings its window forward and enters fullscreen on its existing monitor. User activity restores its previous fullscreen, always-on-top, and minimized/hidden state. Escape dismisses automatic fullscreen until the next idle period. When all agents finish, the display wake request is released immediately so normal power management resumes, even while DONE rows remain visible.
+While an agent is active, BIG AGENT keeps the display awake even when another window is in front. Once system inactivity reaches the screen-off/screensaver timeout, it brings its window forward and enters fullscreen on its existing monitor. User activity restores its previous fullscreen and minimized/hidden state. Automatic fullscreen leaves your pin setting alone. Escape dismisses automatic fullscreen until the next idle period. When all agents finish, the display wake request is released immediately so normal power management resumes, even while DONE rows remain visible.
 
 Timeout detection reads Windows power/screen saver settings, macOS power/screen saver settings, GNOME/Cinnamon idle settings, KDE Plasma 6 display settings, or X11 screen saver/DPMS settings. Settings refresh every minute and on power-source changes. Unavailable settings use five minutes; detected disabled timers do not trigger automatic fullscreen. Set `BIG_AGENT_IDLE_SECONDS` to an explicit number of seconds, or `0` to disable automatic fullscreen. This does not disable the existing keep-awake behavior during active work.
 

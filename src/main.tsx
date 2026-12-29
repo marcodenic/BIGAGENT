@@ -569,17 +569,57 @@ function OperationalReady() {
   </section>;
 }
 
-function ControlIcon({ name }: { name: "connections" | "fullscreen" | "lock" | "unlock" | "status" | "sound" | "muted" }) {
+function ControlIcon({ name }: { name: "connections" | "fullscreen" | "lock" | "unlock" | "status" | "sound" | "muted" | "pin" }) {
   const paths = {
     sound: "M11 4 6 8H3v8h3l5 4V4Zm4 4a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
     muted: "M11 4 6 8H3v8h3l5 4V4Zm5 5 5 6m0-6-5 6",
     connections: "M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8Zm6 9v4",
     fullscreen: "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5",
+    pin: "M7 3h10l-1.5 7 3.5 3.5V15H5v-1.5L8.5 10 7 3ZM12 15v6",
     lock: "M6 10h12v11H6V10Zm2 0V6a4 4 0 0 1 8 0v4",
     unlock: "M6 10h12v11H6V10Zm2 0V6a4 4 0 0 1 8 0",
     status: "M3 12h4l3-8 4 16 3-8h4",
   };
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
+const pinPreference = "big-agent.always-on-top.v1";
+
+function WindowPin() {
+  const desktop = desktopApi();
+  const [pinned, setPinned] = useState(false);
+  const [pending, setPending] = useState(true);
+  const [failed, setFailed] = useState(false);
+
+  async function applyPin(next: boolean) {
+    if (!desktop?.setAlwaysOnTop) return;
+    setPending(true);
+    try {
+      const applied = await desktop.setAlwaysOnTop(next);
+      setPinned(applied);
+      setFailed(applied !== next);
+      if (applied === next) {
+        try { localStorage.setItem(pinPreference, applied ? "on" : "off"); } catch { /* Keep the choice for this window. */ }
+      }
+    } catch {
+      setFailed(true);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  useEffect(() => {
+    let saved = false;
+    try { saved = localStorage.getItem(pinPreference) === "on"; } catch { /* Unpinned by default. */ }
+    void applyPin(saved);
+  }, []);
+
+  if (!desktop?.setAlwaysOnTop) return null;
+  return <button className={`window-pin ${pinned ? "is-active" : ""}`} disabled={pending}
+    onClick={() => void applyPin(!pinned)} aria-label="Always on top" aria-pressed={pinned}
+    title={failed ? "Could not change Always on top. Click to retry." : pinned ? "Unpin window" : "Keep window on top"}>
+    <ControlIcon name="pin" />
+  </button>;
 }
 
 function App() {
@@ -736,6 +776,7 @@ function App() {
         <ControlIcon name="status" /><span>{syncError ? "Feed issue" : providerSetupOpen ? "Connections" : showRecap ? "Run complete" : liveWorkstreams.length ? `${plural(liveWorkstreams.length, "task", "tasks")} · ${plural(liveAgents.length, "agent", "agents")}` : "Ready"}</span>
       </button>
       <button className={providerSetupOpen ? "is-active" : ""} onClick={() => { setInspection(false); setProviderSetupOpen(value => !value); }} aria-label="Manage agent connections" aria-pressed={providerSetupOpen} title="Agent connections"><ControlIcon name="connections" /></button>
+      <WindowPin />
       <button onClick={() => toggleAppFullscreen().catch(() => undefined)} aria-label="Toggle fullscreen" title="Fullscreen (F)"><ControlIcon name="fullscreen" /></button>
       <button onClick={completionSound.toggle} aria-label="Completion sound" aria-pressed={completionSound.enabled} title={completionSound.enabled ? "Completion sound on" : "Completion sound off"}><ControlIcon name={completionSound.enabled ? "sound" : "muted"} /></button>
       <button className={privacy ? "is-active" : ""} onClick={() => setPrivacy(value => !value)} aria-label="Toggle privacy" aria-pressed={privacy} title={privacy ? "Privacy on" : "Privacy off"}><ControlIcon name={privacy ? "lock" : "unlock"} /></button>

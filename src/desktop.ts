@@ -7,6 +7,7 @@ export type DesktopApi = {
   saveRecapImage(bytes: Uint8Array): Promise<{ status: "saved"; path: string } | { status: "cancelled" }>;
   imagePreview(path: string): Promise<string>;
   setScreenAwake(active: boolean): Promise<void>;
+  setAlwaysOnTop(pinned: boolean): Promise<boolean>;
   toggleFullscreen(): Promise<void>;
   exitFullscreen(): Promise<void>;
   onSessions(listener: (payload: unknown) => void): () => void;
